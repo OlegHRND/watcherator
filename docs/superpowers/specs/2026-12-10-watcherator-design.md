@@ -1,0 +1,131 @@
+# Watcherator — Design
+
+Date: 2026-12-10
+Status: approved in brainstorming, awaiting spec review
+
+## Goal
+
+Make changes to AI subscription usage limits publicly visible. Anyone can install a small collector on
+their PC. It measures how many tokens one percent (1%) of their subscription limit buys and sends anonymous
+samples to one shared public site, which shows the community median per tool, plan, window and model and
+raises a loud alert when it moves.
+
+## Scope
+
+In scope (v1):
+- Tools: **Claude Code** and **Codex CLI**, auto-detected. Other tools (Cursor, Gemini, Copilot) are out of
+  scope until they expose a usage percentage locally.
+- Windows: the 5-hour window and the weekly window of each tool.
+- Platforms: Windows, macOS, Linux (Node.js 20+, which Claude Code / Codex users already have).
+- Everything built from scratch: new public GitHub repo, new Cloudflare account, all on free tiers.
+
+Out of scope (v1): GitHub sign-in / verified reporters, other tools, notifications by email.
+
+## Measurement
+
+"1%" is reported as a **token breakdown by model and token type** (not a single total, not dollars):
+
+```
+{ model -> { input, output, cache_write, cache_read } }
+```
+
+A **sample** is the tokens spent between two moments: when a tool's usage percentage for one window
+moves from N to N+1.
+
+### Data sources (verified on a real machine)
+
+| Tool | Token counts | Usage percentage | Plan label |
+|---|---|---|---|
+| Claude Code | `~/.claude/projects/**/*.jsonl`, `message.usage` per assistant message | status line input JSON: `rate_limits.five_hour.used_percentage`, `rate_limits.seven_day.used_percentage` | `~/.claude/.credentials.json`: `subscriptionType`, `rateLimitTier` (e.g. `default_claude_max_5x`) |
+| Codex CLI | `~/.codex/sessions/**/*.jsonl`, `token_count` events (`last_token_usage`, or deltas of cumulative `total_token_usage`); model from `turn_context` | same files: `rate_limits.primary` (300 min) and `rate_limits.secondary` (10080 min) `used_percent` | `~/.codex/auth.json`: `id_token` claim `chatgpt_plan_type` |
+
+From the credential files the collector reads only the plan fields above. It never reads, stores or sends
+access tokens.
+
+Plan key reported = tool + plan label + limit tier where present (e.g. `claude/max_5x`, `codex/team`).
+
+### Sample rules
+
+A sample is kept only when all of these hold:
+- the percentage rose by exactly 1 between two consecutive readings (jumps of 2+ are dropped);
+- the window did not reset between the two readings (same `resets_at`);
+- the local token total in the interval is above a minimum (default: 1,000 output tokens). Below that, the
+  rise was most likely caused by usage the collector cannot see (web/mobile app) and the sample is dropped.
+
+Known bias: usage on other devices or the web app makes "1%" look smaller. The median across installs and
+the minimum filter reduce it; the About page states it openly.
+
+## Architecture
+
+```
+collector/   Node CLI, published to npm as `watcherator`
+server/      Cloudflare Worker + D1 schema + public page
+docs/        method page source + this spec
+```
+
+### Collector (on each PC)
+
+Commands:
+- `npx watcherator install` — detects tools, reads plan labels, creates a random install ID
+  (`~/.watcherator/config.json`), wraps the Claude status line, registers a start-at-login background task
+  (Windows Task Scheduler / macOS launchd / Linux systemd user unit).
+- `watcherator run` — the background loop (every 60 s): read new log lines, update percentage readings,
+  build samples, send queued samples.
+- `watcherator show` — prints exactly what was sent and what is queued.
+- `watcherator uninstall` — restores the original status line command, removes the background task,
+  leaves `~/.watcherator` only if `--keep-data`.
+
+Units:
+- **detect**: which tools exist and their plan keys.
+- **claude-statusline**: wrapper command. Reads the status line JSON from stdin, appends
+  `{ts, five_hour_pct, seven_day_pct, resets_at}` to `~/.watcherator/claude-pct.jsonl`, then runs the
+  user's original status line command with the same stdin and prints its output. Any error → just run the
+  original. Must add no noticeable delay (append-only write, no network).
+- **readers**: `claude-reader`, `codex-reader`. Incremental (remember file offsets), turn log lines into
+  `{ts, model, input, output, cache_write, cache_read}` events and `{ts, window, pct, resets_at}` readings.
+  Unknown line shapes are skipped with a warning count.
+- **sampler**: pure function: readings + token events → samples (applies the sample rules).
+- **sender**: local queue `~/.watcherator/queue.jsonl`, POSTs to the server, retries with backoff, keeps a
+  `sent.jsonl` log for `show`.
+
+Payload sent per sample (nothing else):
+```
+{ install_id, collector_version, tool, plan_key, window, pct_from, pct_to,
+  started_at, ended_at, tokens: { model: { input, output, cache_write, cache_read } } }
+```
+Never sent: prompts, file or project names, emails, credentials, IP-derived data beyond what HTTP carries.
+
+### Server (Cloudflare Worker + D1, free tier)
+
+- `POST /api/sample`: schema validation and sanity bounds; rate limit per install ID (1/min, 300/day) and
+  per IP; stores the row with a salted hash of the IP, never the raw IP.
+- Hourly cron: aggregate per `(tool, plan_key, window, model, day)`. Each install first contributes its own
+  daily median, then the day's value is the median across installs, with the install count.
+- Change detection: compare the median of the last 3 days with the 14 days before. Alert when it moves
+  more than 15% and both periods have at least 5 distinct installs. Alerts are stored with their start date
+  and cleared when the condition no longer holds for 3 days.
+- Public page (same Worker): cards per tool + plan + window, each with today's "1% ≈" breakdown, a 90-day
+  chart and reporter count. A red banner across the top for each active alert, e.g. "Claude Max 5x: 5-hour
+  limit appears ~22% smaller since Dec 8 (31 reporters)". An About page explains the method and its biases.
+- Public feeds: `GET /api/summary.json` and `GET /feed.xml` (RSS of alerts).
+
+## Error handling
+
+- Offline / server down → samples stay queued, retried later; nothing lost.
+- Log format changes → unknown lines skipped and counted; the collector keeps running.
+- The status line wrapper must never break or slow Claude Code: on any failure it falls back to the
+  original command's output.
+- Server rejects bad payloads with 4xx; the sender drops a sample after a 4xx (logged) and retries on 5xx.
+
+## Testing
+
+- Collector: unit tests with recorded log fixtures for both tools: a clean 1% step, a window reset, a 2%
+  jump, a step with too few local tokens, unknown line shapes, status line wrapper fallback.
+- Server: tests for validation, rate limits, median aggregation, alert detection, run with a local D1
+  (Wrangler / Miniflare).
+- One end-to-end run with real data from the author's machine before launch.
+
+## Setup from scratch (part of the plan)
+
+GitHub account/repo (public), Cloudflare account, Wrangler login, D1 database creation, Worker deploy,
+npm account and first publish of `watcherator` (name availability checked first).
