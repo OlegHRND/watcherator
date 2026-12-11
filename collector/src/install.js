@@ -7,7 +7,7 @@ import { DEFAULT_ENDPOINT } from './constants.js';
 import { readJson, writeJson } from './jsonfile.js';
 import { detectTools } from './detect.js';
 import { scheduleActions, unscheduleActions, applyActions } from './schedule.js';
-import { setupVsCode, teardownVsCode } from './vscode-setup.js';
+import { setupVsCode, teardownVsCode, cleanOldLaunchers } from './vscode-setup.js';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const isOurs = (statusLine) => typeof statusLine?.command === 'string' && statusLine.command.includes('watcherator');
@@ -85,6 +85,7 @@ export function install({ p, platform = process.platform, run, endpoint = proces
   if (tools.some((t) => t.tool === 'claude')) {
     config.originalStatusLine = wrapClaudeStatusLine(p, bin, config.originalStatusLine);
   }
+  cleanOldLaunchers(p);
   // Claude in VS Code; a failure here never blocks the rest of the install
   let vscode = null;
   if (tools.some((t) => t.tool === 'claude')) {

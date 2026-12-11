@@ -7,6 +7,7 @@ import { wrapClaudeStatusLine, restoreClaudeStatusLine, install, uninstall, pick
 import { paths } from '../src/paths.js';
 import { readJson, writeJson } from '../src/jsonfile.js';
 import { parseJsonc } from '../src/vscode.js';
+import { tick } from '../src/tick.js';
 
 function home({ statusLine } = {}) {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
@@ -256,4 +257,32 @@ test('a locked launcher: same source is kept, a new source asks for a VS Code re
   assert.match(r.vscode, /restart VS Code/);
   assert.equal(readJson(p.config, null).vscodeWrapperHash, 'old');
   assert.deepEqual(fs.readdirSync(p.root).filter((n) => n.includes('.tmp')), []);
+});
+
+test('a launcher in use is renamed aside and replaced; leftovers go on later installs and ticks', async () => {
+  const p = vsHome({ settings: '{}' });
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  // Windows refuses to replace a running exe, but lets it be renamed
+  const lockedTarget = (from, to) => {
+    if (to === p.wrapperExe && fs.existsSync(to)) throw Object.assign(new Error('busy'), { code: 'EPERM' });
+    fs.renameSync(from, to);
+  };
+  const config = readJson(p.config, null);
+  config.vscodeWrapperHash = 'old';
+  writeJson(p.config, config);
+  const newCompile = (out) => fs.writeFileSync(out, 'new exe');
+  const r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: newCompile, rename: lockedTarget } });
+  assert.equal(r.vscode, 'VS Code: Claude limit readings on (takes effect in new Claude chats)');
+  assert.equal(fs.readFileSync(p.wrapperExe, 'utf8'), 'new exe');
+  assert.notEqual(readJson(p.config, null).vscodeWrapperHash, 'old');
+  const old = fs.readdirSync(p.root).filter((n) => /^claude-wrapper\.old-\d+\.exe$/.test(n));
+  assert.equal(old.length, 1);
+  assert.equal(fs.readFileSync(path.join(p.root, old[0]), 'utf8'), 'fake exe');
+  // the next tick removes the leftover
+  await tick({ p, fetchImpl: async () => ({ ok: true, status: 200 }) });
+  assert.deepEqual(fs.readdirSync(p.root).filter((n) => n.includes('.old-')), []);
+  // and so does the next install
+  fs.writeFileSync(path.join(p.root, 'claude-wrapper.old-1.exe'), 'x');
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: newCompile } });
+  assert.deepEqual(fs.readdirSync(p.root).filter((n) => n.includes('.old-')), []);
 });

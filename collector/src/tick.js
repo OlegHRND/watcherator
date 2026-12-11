@@ -10,6 +10,7 @@ import { mergeEvents, prune, levelOf, levelChanged, isStaleDrop } from './store.
 import { buildSamples } from './sampler.js';
 import { flush } from './sender.js';
 import { isSupportedPlan, modelFits } from './supported.js';
+import { cleanOldLaunchers } from './vscode-setup.js';
 
 const LOCK_MAX_AGE_MS = 10 * 60 * 1000;
 export const EVENTS_ROTATE_BYTES = 5 * 1024 * 1024;
@@ -143,6 +144,7 @@ export async function tick({ p, now = Date.now(), fetchImpl = fetch, rotateBytes
   fs.mkdirSync(p.root, { recursive: true });
   if (!acquireLock(p)) return { skipped: true, queued: 0, sent: 0 };
   try {
+    cleanOldLaunchers(p);
     const state = readJson(p.state, null) ?? { files: {}, lastEnded: {}, data: {} };
     const queued = [];
     const seen = new Set();

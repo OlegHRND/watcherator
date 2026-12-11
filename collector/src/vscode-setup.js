@@ -94,15 +94,55 @@ function placeLauncher({ p, platform, config, node, csc, compile, rename }) {
     try {
       rename(tmp, p.wrapperExe);
     } catch (e) {
-      // running chats keep the old exe open
+      // running chats keep the old exe open: Windows still lets it be renamed, so move it aside
       if (!isLocked(e) || !fs.existsSync(p.wrapperExe)) throw e;
-      return { file: p.wrapperExe, note: 'restart VS Code to finish updating the Claude launcher' };
+      if (!replaceInUse(p, tmp, rename)) return { file: p.wrapperExe, note: 'restart VS Code to finish updating the Claude launcher' };
     }
   } finally {
     fs.rmSync(tmp, { force: true });
   }
   config.vscodeWrapperHash = hash;
   return { file: p.wrapperExe };
+}
+
+// Moves the running exe to claude-wrapper.old-<ms>.exe (removed by a later install or tick) and puts the new
+// one in its place. False when that is not possible either.
+function replaceInUse(p, tmp, rename) {
+  const aside = path.join(p.root, `claude-wrapper.old-${Date.now()}.exe`);
+  try {
+    rename(p.wrapperExe, aside);
+  } catch {
+    return false;
+  }
+  try {
+    rename(tmp, p.wrapperExe);
+    return true;
+  } catch {
+    try {
+      rename(aside, p.wrapperExe);
+    } catch {
+      // nothing more to try; the next install builds it again
+    }
+    return false;
+  }
+}
+
+// Deletes launchers moved aside by an update once no chat uses them. Failures (still running) are ignored.
+export function cleanOldLaunchers(p) {
+  let names = [];
+  try {
+    names = fs.readdirSync(p.root);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!/^claude-wrapper\.old-\d+\.exe$/.test(name)) continue;
+    try {
+      fs.rmSync(path.join(p.root, name), { force: true });
+    } catch {
+      // still in use
+    }
+  }
 }
 
 // Returns the line for the install output, or null when VS Code with the Claude extension is not here.

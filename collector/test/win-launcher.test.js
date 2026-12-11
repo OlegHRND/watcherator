@@ -271,3 +271,34 @@ test('install builds a real launcher; its readings reach tick', { skip }, async 
   const readings = state.data.claude.readings;
   assert.deepEqual(readings.map((x) => [x.window, x.pct]), [['5h', 19], ['7d', 3]]);
 });
+
+test('install replaces a launcher that a running chat still uses', { skip }, async () => {
+  const { paths } = await import('../src/paths.js');
+  const { install } = await import('../src/install.js');
+  const { writeJson, readJson } = await import('../src/jsonfile.js');
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
+  const p = paths({ WATCHERATOR_USER_HOME: h, WATCHERATOR_VSCODE_SETTINGS: path.join(h, 'AppData', 'Code', 'User', 'settings.json'), WATCHERATOR_VSCODE_EXT_DIR: path.join(h, 'ext') });
+  fs.mkdirSync(path.join(p.claudeDir, 'projects'), { recursive: true });
+  writeJson(path.join(p.claudeDir, '.credentials.json'), { claudeAiOauth: { subscriptionType: 'pro' } });
+  fs.mkdirSync(path.dirname(p.vscodeSettings), { recursive: true });
+  fs.mkdirSync(path.join(p.vscodeExtDir, 'anthropic.claude-code-2.1.341-win32-x64'), { recursive: true });
+  const opts = { p, platform: 'win32', run: () => {}, endpoint: 'https://x.test', enableVsCode: true };
+  install(opts);
+  const chat = spawn(p.wrapperExe, [process.execPath, '-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  await new Promise((r) => setTimeout(r, 500));
+  try {
+    const before = fs.readFileSync(p.wrapperExe);
+    const config = readJson(p.config, null);
+    config.vscodeWrapperHash = 'old';
+    writeJson(p.config, config);
+    const r = install(opts);
+    assert.equal(r.vscode, 'VS Code: Claude limit readings on (takes effect in new Claude chats)');
+    assert.ok(!before.equals(fs.readFileSync(p.wrapperExe)), 'the launcher was not replaced');
+    assert.equal(fs.readdirSync(p.root).filter((n) => n.startsWith('claude-wrapper.old-')).length, 1);
+  } finally {
+    chat.kill();
+    await new Promise((r) => chat.on('exit', r));
+  }
+  install(opts);
+  assert.deepEqual(fs.readdirSync(p.root).filter((n) => n.startsWith('claude-wrapper.old-')), []);
+});
