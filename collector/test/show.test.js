@@ -1,0 +1,42 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { show } from '../src/show.js';
+import { paths } from '../src/paths.js';
+import { writeJson, writeJsonl } from '../src/jsonfile.js';
+
+function setup(state) {
+  const p = paths({ WATCHERATOR_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')), WATCHERATOR_USER_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')) });
+  writeJson(p.config, { installId: 'id-1', endpoint: 'https://x.test' });
+  if (state) writeJson(p.state, state);
+  return p;
+}
+const run = (p, now) => {
+  const lines = [];
+  show({ p, now, out: (l) => lines.push(l) });
+  return lines;
+};
+
+test('show prints up to 10 queued samples exactly as they will be sent', () => {
+  const p = setup({ lastTickAt: 1000 });
+  writeJsonl(p.queue, Array.from({ length: 12 }, (_, i) => ({ i })));
+  const lines = run(p, 1000);
+  assert.ok(lines.includes('Waiting to send: 12'));
+  const at = lines.indexOf('Waiting to send: 12');
+  assert.deepEqual(lines.slice(at + 1, at + 11), Array.from({ length: 10 }, (_, i) => JSON.stringify({ i })));
+});
+
+test('show reports the last background run and warns when it is old or missing', () => {
+  const now = 100 * 60000;
+  let lines = run(setup({ lastTickAt: now - 3 * 60000 }), now);
+  assert.ok(lines.includes('Last background run: 3 minutes ago'));
+  assert.ok(!lines.some((l) => /warning/i.test(l)));
+  lines = run(setup({ lastTickAt: now - 45 * 60000 }), now);
+  assert.ok(lines.includes('Last background run: 45 minutes ago'));
+  assert.ok(lines.some((l) => /warning/i.test(l)));
+  lines = run(setup(null), now);
+  assert.ok(lines.includes('Last background run: never'));
+  assert.ok(lines.some((l) => /warning/i.test(l)));
+});
