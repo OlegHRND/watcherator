@@ -1,4 +1,7 @@
 import { test } from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { scheduleActions, unscheduleActions, applyActions } from '../src/schedule.js';
 
@@ -38,4 +41,21 @@ test('applyActions runs commands and ignores errors when allowed', () => {
   applyActions([{ type: 'exec', cmd: 'bad', args: [], ignoreErrors: true }, { type: 'exec', cmd: 'ok', args: [] }], run);
   assert.deepEqual(ran, ['bad', 'ok']);
   assert.throws(() => applyActions([{ type: 'exec', cmd: 'bad', args: [] }], run), /boom/);
+});
+
+test('windows VBS launcher is written as UTF-16LE with a BOM', () => {
+  const a = scheduleActions({ platform: 'win32', p, bin: 'C:\\w\\bin\\watcherator.js', node: 'C:\\node.exe' });
+  assert.equal(a[0].encoding, 'utf16le');
+  assert.ok(a[0].content.startsWith('\uFEFF'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
+  const file = path.join(dir, 'Zoë', 'x.vbs');
+  applyActions([{ ...a[0], file, content: '\uFEFFé' }], () => {});
+  const buf = fs.readFileSync(file);
+  assert.deepEqual([...buf.subarray(0, 2)], [0xff, 0xfe]);
+  assert.equal(buf.subarray(2).toString('utf16le'), 'é');
+});
+
+test('systemd ExecStart escapes percent signs', () => {
+  const a = scheduleActions({ platform: 'linux', p, bin: '/w/100%/bin/watcherator.js', node: '/usr/bin/node' });
+  assert.match(a[0].content, /ExecStart="\/usr\/bin\/node" "\/w\/100%%\/bin\/watcherator\.js" tick/);
 });

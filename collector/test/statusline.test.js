@@ -44,3 +44,15 @@ test('does not write a lower level within the same window, but does after a rese
   const reset = JSON.stringify({ rate_limits: { five_hour: { used_percentage: 1, resets_at: 50000 } } });
   assert.equal(recordReadings(p, reset, 300), 1);
 });
+
+test('runOriginal on Windows falls back to the shell only when bash is missing', () => {
+  const calls = [];
+  const spawn = (error) => (...a) => { calls.push(a); return a.length === 2 && !Array.isArray(a[0]) ? { stdout: 'via shell' } : { error, stdout: '' }; };
+  calls.length = 0;
+  assert.equal(runOriginal('slow', 'x', 'win32', spawn({ code: 'ETIMEDOUT' })), '');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][2].timeout, 3000);
+  calls.length = 0;
+  assert.equal(runOriginal('cmd', 'x', 'win32', spawn({ code: 'ENOENT' })), 'via shell');
+  assert.equal(calls.length, 2);
+});

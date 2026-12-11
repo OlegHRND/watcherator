@@ -35,10 +35,11 @@ export function recordReadings(p, input, now) {
 }
 
 // Claude Code runs status line commands through bash on Windows (Git Bash) and sh elsewhere.
-export function runOriginal(command, input, platform = process.platform) {
-  const opts = { input, encoding: 'utf8', timeout: 5000, windowsHide: true };
-  let r = spawnSync(platform === 'win32' ? 'bash' : '/bin/sh', ['-c', command], opts);
-  if (r.error && platform === 'win32') r = spawnSync(command, { ...opts, shell: true });
+export function runOriginal(command, input, platform = process.platform, spawn = spawnSync) {
+  const opts = { input, encoding: 'utf8', timeout: 3000, windowsHide: true };
+  let r = spawn(platform === 'win32' ? 'bash' : '/bin/sh', ['-c', command], opts);
+  // only when bash is missing; never re-run a command that timed out
+  if (platform === 'win32' && r.error?.code === 'ENOENT') r = spawn(command, { ...opts, shell: true });
   return r.stdout || '';
 }
 
