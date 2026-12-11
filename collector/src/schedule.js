@@ -7,13 +7,75 @@ const systemd = (s) => String(s).replace(/%/g, '%%');
 const plistPath = (home) => path.join(home, 'Library', 'LaunchAgents', 'com.watcherator.tick.plist');
 const systemdDir = (home) => path.join(home, '.config', 'systemd', 'user');
 
-export function scheduleActions({ platform, p, bin, node = process.execPath }) {
+// Local time without a zone, as Task Scheduler expects for StartBoundary.
+const localIso = (ms) => {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+
+// Task Scheduler 1.2 task: every 5 minutes from now, forever, also on battery (schtasks /SC MINUTE
+// would only run on AC power), one instance at a time, stopped after 10 minutes.
+export function windowsTaskXml({ vbs, now }) {
+  return `\uFEFF<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Watcherator collection pass every 5 minutes</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>${localIso(now)}</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>wscript.exe</Command>
+      <Arguments>"${xml(vbs)}"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+`.replace(/\n/g, '\r\n');
+}
+
+export function scheduleActions({ platform, p, bin, node = process.execPath, now = Date.now() }) {
   if (platform === 'win32') {
     const vbs = path.join(p.root, 'tick-hidden.vbs');
+    const taskXml = path.join(p.root, 'task.xml');
     return [
       // Windows Script Host reads ANSI unless the file is UTF-16LE with a BOM
       { type: 'write', file: vbs, encoding: 'utf16le', content: `\uFEFFCreateObject("WScript.Shell").Run """${node}"" ""${bin}"" tick", 0, False\r\n` },
-      { type: 'exec', cmd: 'schtasks', args: ['/Create', '/F', '/SC', 'MINUTE', '/MO', '5', '/TN', 'Watcherator', '/TR', `wscript.exe "${vbs}"`] },
+      { type: 'write', file: taskXml, encoding: 'utf16le', content: windowsTaskXml({ vbs, now }) },
+      { type: 'exec', cmd: 'schtasks', args: ['/Create', '/F', '/TN', 'Watcherator', '/XML', taskXml] },
     ];
   }
   if (platform === 'darwin') {

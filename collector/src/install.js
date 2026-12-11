@@ -76,7 +76,7 @@ export function install({ p, platform = process.platform, run, endpoint = proces
   config.endpoint = endpoint;
   const bin = copyApp(p, pkgRoot);
   try {
-    applyActions(scheduleActions({ platform, p, bin, node: pickNode(platform, findNode) }), run);
+    applyActions(scheduleActions({ platform, p, bin, node: pickNode(platform, findNode), now }), run);
   } catch (e) {
     throw new Error(`could not set up the background task: ${e.message}`);
   }
