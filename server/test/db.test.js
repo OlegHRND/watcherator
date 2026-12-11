@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createD1 } from './d1-shim.js';
-import { DAY, id, stored } from './helpers.js';
+import { id, stored } from './helpers.js';
 import { storeSamples } from '../src/ingest.js';
 import { recompute } from '../src/recompute.js';
 import { readSnapshotJson, loadAlertEvents } from '../src/db.js';
@@ -10,7 +10,7 @@ const NOW = Date.parse('2026-12-20T12:00:00Z');
 const at = (daysAgo, hour = 6) => Date.parse(`2026-12-${String(20 - daysAgo).padStart(2, '0')}T0${hour}:00:00Z`);
 
 // installs report output `base` for days 3..16 ago and `recent` for days 0..2 ago.
-async function seedTrend(db, { baseInstalls, recentInstalls, base = 10000, recent = 7500, plan = 'claude/max_5x' }) {
+async function seedTrend(db, { baseInstalls, recentInstalls, base = 10000, recent = 7500, plan = 'claude/max_5x', bucket = (i) => `net${i}` }) {
   for (let i = 0; i < Math.max(baseInstalls, recentInstalls); i++) {
     const samples = [];
     for (let daysAgo = 16; daysAgo >= 0; daysAgo--) {
@@ -18,7 +18,7 @@ async function seedTrend(db, { baseInstalls, recentInstalls, base = 10000, recen
       if (isRecent ? i >= recentInstalls : i >= baseInstalls) continue;
       samples.push(stored(i, at(daysAgo), isRecent ? recent : base, { plan_key: plan }));
     }
-    await storeSamples(db, samples, 'h', NOW);
+    await storeSamples(db, samples, bucket(i), NOW);
   }
 }
 
@@ -39,10 +39,11 @@ test('insert computes dominant-model columns and install_daily medians', async (
   assert.equal(row.output, 2500);
 });
 
-test('cron writes daily rows only for series with at least 3 installs, for yesterday and today', async () => {
+test('cron writes daily rows only with 3+ installs from 2+ buckets, for yesterday and today', async () => {
   const db = createD1();
-  for (let i = 0; i < 3; i++) await storeSamples(db, [stored(i, at(0), 1000 * (i + 1)), stored(i, at(1), 500), stored(i, at(5), 500)], 'h', NOW);
-  for (let i = 0; i < 2; i++) await storeSamples(db, [stored(i, at(0), 1000, { plan_key: 'claude/pro' })], 'h', NOW);
+  for (let i = 0; i < 3; i++) await storeSamples(db, [stored(i, at(0), 1000 * (i + 1)), stored(i, at(1), 500), stored(i, at(5), 500)], i ? 'net1' : 'net0', NOW);
+  for (let i = 0; i < 2; i++) await storeSamples(db, [stored(i, at(0), 1000, { plan_key: 'claude/pro' })], `net${i}`, NOW);
+  for (let i = 0; i < 4; i++) await storeSamples(db, [stored(i, at(0), 1000, { plan_key: 'claude/team' })], 'office', NOW);
   await recompute(db, NOW);
   const rows = db.rows('SELECT plan_key, day, output, installs, samples FROM daily ORDER BY day');
   assert.deepEqual(rows, [
@@ -109,4 +110,23 @@ test('snapshot: empty summary before the first cron, then the stored one', async
   assert.equal(snap.cards[0].models[0].latest.installs, 6);
   assert.equal(snap.alerts.length, 1);
   assert.equal(db.rows('SELECT COUNT(*) AS n FROM snapshot')[0].n, 1);
+});
+
+test('5+5 installs all from one IP bucket raise no alert; from 5 buckets they do', async () => {
+  const one = createD1();
+  await seedTrend(one, { baseInstalls: 5, recentInstalls: 5, bucket: () => 'office' });
+  await recompute(one, NOW);
+  assert.deepEqual(one.rows('SELECT * FROM alerts'), []);
+  const five = createD1();
+  await seedTrend(five, { baseInstalls: 5, recentInstalls: 5, bucket: (i) => `net${i}` });
+  await recompute(five, NOW);
+  assert.deepEqual(five.rows('SELECT direction, reporters FROM alerts'), [{ direction: 'smaller', reporters: 5 }]);
+});
+
+test('cron deletes samples that ended more than 90 days ago', async () => {
+  const db = createD1();
+  const DAY = 86400000;
+  await storeSamples(db, [stored(1, NOW - 91 * DAY, 100), stored(1, NOW - 89 * DAY, 100), stored(1, NOW - DAY, 100)], 'net1', NOW);
+  await recompute(db, NOW);
+  assert.deepEqual(db.rows('SELECT ended_at FROM samples ORDER BY ended_at').map((r) => r.ended_at), [NOW - 89 * DAY, NOW - DAY]);
 });

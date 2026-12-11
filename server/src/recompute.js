@@ -4,6 +4,9 @@ import { buildSummary } from './summary.js';
 import { runBatch, writeSnapshot } from './db.js';
 
 export const MIN_INSTALLS_FOR_CARD = 3;
+export const MIN_BUCKETS_FOR_CARD = 2;
+const SAMPLE_RETENTION_DAYS = 90;
+const PRUNE_BATCH = 2000;
 const HISTORY_DAYS = 90;
 const ALERT_STALE_DAYS = 3;
 
@@ -11,7 +14,7 @@ const ALERT_STALE_DAYS = 3;
 export async function rebuildDaily(db, days) {
   const marks = days.map(() => '?').join(', ');
   const { results } = await db
-    .prepare(`SELECT tool, plan_key, win, model, day, install_id, input, output, cache_write, cache_read, weighted, samples FROM install_daily WHERE day IN (${marks})`)
+    .prepare(`SELECT tool, plan_key, win, model, day, install_id, ip_hash, input, output, cache_write, cache_read, weighted, samples FROM install_daily WHERE day IN (${marks})`)
     .bind(...days)
     .all();
   const insert = db.prepare(
@@ -19,7 +22,7 @@ export async function rebuildDaily(db, days) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const statements = [db.prepare(`DELETE FROM daily WHERE day IN (${marks})`).bind(...days)];
-  for (const d of combineInstalls(results, MIN_INSTALLS_FOR_CARD)) {
+  for (const d of combineInstalls(results, MIN_INSTALLS_FOR_CARD, MIN_BUCKETS_FOR_CARD)) {
     statements.push(insert.bind(d.tool, d.plan_key, d.win, d.model, d.day, d.input, d.output, d.cache_write, d.cache_read, d.weighted, d.installs, d.samples));
   }
   await runBatch(db, statements);
@@ -32,7 +35,7 @@ export async function refreshAlerts(db, now) {
   const { recentStart, baseStart } = alertPeriods(today);
   const { results: rows } = await db
     .prepare(
-      `SELECT tool, plan_key, win, model, install_id, CASE WHEN day >= ? THEN 'recent' ELSE 'base' END AS period, AVG(weighted) AS w
+      `SELECT tool, plan_key, win, model, install_id, CASE WHEN day >= ? THEN 'recent' ELSE 'base' END AS period, AVG(weighted) AS w, MAX(ip_hash) AS ip_hash
        FROM install_daily WHERE day >= ? AND day <= ? AND weighted IS NOT NULL
        GROUP BY tool, plan_key, win, model, install_id, period`,
     )
@@ -82,6 +85,16 @@ export async function pruneLimits(db, now) {
   ]);
 }
 
+// Delete samples that ended more than 90 days ago. Rows are walked in id (= arrival) order and only the
+// oldest PRUNE_BATCH are looked at, so this reads a bounded number of rows and needs no extra index on ended_at.
+// Arrival order tracks ended_at closely (samples are at most 9 days old when accepted).
+export async function pruneSamples(db, now) {
+  await db
+    .prepare('DELETE FROM samples WHERE id IN (SELECT id FROM samples ORDER BY id LIMIT ?) AND ended_at < ?')
+    .bind(PRUNE_BATCH, now - SAMPLE_RETENTION_DAYS * DAY)
+    .run();
+}
+
 // Hourly cron.
 export async function recompute(db, now) {
   const today = dayOf(now);
@@ -89,4 +102,5 @@ export async function recompute(db, now) {
   await refreshAlerts(db, now);
   await buildSnapshot(db, now);
   await pruneLimits(db, now);
+  await pruneSamples(db, now);
 }

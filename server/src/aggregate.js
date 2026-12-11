@@ -39,8 +39,9 @@ export function medians(rows) {
   return Object.fromEntries(VALUES.map((f) => [f, median(rows.map((r) => r[f]).filter((v) => v != null))]));
 }
 
-// install_daily rows -> daily rows: per series and day, the median across installs.
-export function combineInstalls(rows, minInstalls) {
+// install_daily rows -> daily rows: per series and day, the median across installs. Needs at least
+// minInstalls installs from at least minBuckets distinct IP buckets.
+export function combineInstalls(rows, minInstalls, minBuckets) {
   const groups = new Map();
   for (const r of rows) {
     const key = `${seriesKey(r)}|${r.day}`;
@@ -49,7 +50,7 @@ export function combineInstalls(rows, minInstalls) {
   }
   const out = [];
   for (const list of groups.values()) {
-    if (list.length < minInstalls) continue;
+    if (list.length < minInstalls || new Set(list.map((r) => r.ip_hash)).size < minBuckets) continue;
     const { tool, plan_key, win, model, day } = list[0];
     out.push({ tool, plan_key, win, model, day, ...medians(list), installs: list.length, samples: list.reduce((n, r) => n + r.samples, 0) });
   }

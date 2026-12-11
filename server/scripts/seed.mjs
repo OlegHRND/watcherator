@@ -1,4 +1,4 @@
-// Writes server/seed.sql: 6 installs, 17 days, the limit shrinks by 25% in the last 3 UTC days.
+// Writes server/seed.sql: 6 installs on 6 different networks, 17 days, the limit shrinks by 25% in the last 3 UTC days.
 // Runs the real ingest code on an in-memory SQLite copy of the schema, then dumps the tables, so
 // samples, install_daily and daily are all consistent. Alerts and the snapshot come from the cron.
 import fs from 'node:fs';
@@ -29,7 +29,7 @@ for (let install = 0; install < 6; install++) {
       });
     }
   }
-  await storeSamples(db, samples, 'seed', now);
+  await storeSamples(db, samples, `seed-net-${install}`, now);
 }
 await rebuildDaily(db, days);
 

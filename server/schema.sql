@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS samples (
 );
 
 -- One install's own medians per series and UTC day. Upserted on every POST that touches it.
+-- ip_hash is the IP bucket of the latest POST that touched the row (to require several networks).
 CREATE TABLE IF NOT EXISTS install_daily (
   tool TEXT NOT NULL,
   plan_key TEXT NOT NULL,
@@ -26,6 +27,7 @@ CREATE TABLE IF NOT EXISTS install_daily (
   model TEXT NOT NULL,
   day TEXT NOT NULL,
   install_id TEXT NOT NULL,
+  ip_hash TEXT NOT NULL,
   input REAL, output REAL, cache_write REAL, cache_read REAL, weighted REAL,
   samples INTEGER NOT NULL,
   PRIMARY KEY (tool, plan_key, win, model, day, install_id)

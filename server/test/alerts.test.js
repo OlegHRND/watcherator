@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { detectAlerts, alertPeriods } from '../src/alerts.js';
 
 const TODAY = '2026-12-20';
-const rows = (installs, period, w, start = 0) =>
+const rows = (installs, period, w, start = 0, bucket = (i) => `b${i}`) =>
   Array.from({ length: installs }, (_, i) => ({
-    tool: 'claude', plan_key: 'claude/max_5x', win: '5h', model: 'm', install_id: `i${start + i}`, period, w,
+    tool: 'claude', plan_key: 'claude/max_5x', win: '5h', model: 'm', install_id: `i${start + i}`, period, w, ip_hash: bucket(start + i),
   }));
 
 test('periods: recent = last 3 days including today, base = 14 days before', () => {
@@ -25,6 +25,14 @@ test('no alert for small moves', () => {
 test('no alert with fewer than 5 installs on either side', () => {
   assert.deepEqual(detectAlerts([...rows(4, 'base', 10000), ...rows(6, 'recent', 5000)], TODAY), []);
   assert.deepEqual(detectAlerts([...rows(6, 'base', 10000), ...rows(4, 'recent', 5000)], TODAY), []);
+});
+
+test('installs must come from at least 5 IP buckets on each side', () => {
+  const oneNet = () => 'office';
+  assert.deepEqual(detectAlerts([...rows(8, 'base', 10000, 0, oneNet), ...rows(8, 'recent', 5000, 0, oneNet)], TODAY), []);
+  const fourNets = (i) => `n${i % 4}`;
+  assert.deepEqual(detectAlerts([...rows(8, 'base', 10000), ...rows(8, 'recent', 5000, 0, fourNets)], TODAY), []);
+  assert.equal(detectAlerts([...rows(8, 'base', 10000), ...rows(8, 'recent', 5000, 0, (i) => `n${i % 5}`)], TODAY)[0].reporters, 8);
 });
 
 test('bigger limits are reported too', () => {

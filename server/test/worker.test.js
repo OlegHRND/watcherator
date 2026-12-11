@@ -52,11 +52,11 @@ test('400 for a plan key outside the allowlist', async () => {
   assert.equal(res.status, 400);
 });
 
-test('429 for a 4th install from the same IP; known installs still pass', async () => {
+test('20 installs from one IP are accepted, the 21st gets 429; known installs still pass', async () => {
   const env = setup();
-  for (const i of [1, 2, 3]) assert.equal((await post(env, good(i))).status, 200);
-  assert.equal((await post(env, good(4))).status, 429);
-  assert.equal((await post(env, good(4), { ip: '198.51.100.1' })).status, 200);
+  for (let i = 1; i <= 20; i++) assert.equal((await post(env, good(i))).status, 200, `install ${i}`);
+  assert.equal((await post(env, good(21))).status, 429);
+  assert.equal((await post(env, good(21), { ip: '198.51.100.1' })).status, 200);
   assert.equal((await post(env, good(2))).status, 200);
 });
 
@@ -66,10 +66,9 @@ test('IPv6 addresses in the same /64 share a bucket', async () => {
   assert.equal(ipBucket('::ffff:192.0.2.1'), '192.0.2.1');
   assert.equal(ipBucket('192.0.2.1'), '192.0.2.1');
   const env = setup();
-  const ips = ['2001:db8:1:2::1', '2001:db8:1:2:dead:beef::2', '2001:db8:1:2:ffff:ffff:ffff:ffff'];
-  for (const [i, ip] of ips.entries()) assert.equal((await post(env, good(i + 1), { ip })).status, 200);
-  assert.equal((await post(env, good(4), { ip: '2001:db8:1:2::99' })).status, 429);
-  assert.equal((await post(env, good(4), { ip: '2001:db8:1:3::1' })).status, 200);
+  for (let i = 1; i <= 20; i++) assert.equal((await post(env, good(i), { ip: `2001:db8:1:2:${i.toString(16)}::${i}` })).status, 200);
+  assert.equal((await post(env, good(21), { ip: '2001:db8:1:2:ffff:ffff:ffff:ffff' })).status, 429);
+  assert.equal((await post(env, good(21), { ip: '2001:db8:1:3::1' })).status, 200);
 });
 
 test('429 when an install goes over 300 samples a day', async () => {

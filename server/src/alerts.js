@@ -10,18 +10,22 @@ export function alertPeriods(today) {
   return { recentStart, baseStart: addDays(recentStart, -BASE_DAYS), today };
 }
 
-// rows: one per (series, install, period) with w = that install's average weighted value in the period.
-export function detectAlerts(rows, today, { threshold = 0.15, minInstalls = 5 } = {}) {
+// rows: one per (series, install, period) with w = that install's average weighted value in the period and
+// ip_hash = one IP bucket it reported from. A side counts only with minInstalls installs from minBuckets buckets.
+export function detectAlerts(rows, today, { threshold = 0.15, minInstalls = 5, minBuckets = 5 } = {}) {
   const series = new Map();
   for (const r of rows) {
     if (r.w == null || (r.period !== 'recent' && r.period !== 'base')) continue;
     const key = seriesKey(r);
-    if (!series.has(key)) series.set(key, { r, recent: [], base: [] });
-    series.get(key)[r.period].push(r.w);
+    if (!series.has(key)) series.set(key, { r, recent: [], base: [], buckets: { recent: new Set(), base: new Set() } });
+    const s = series.get(key);
+    s[r.period].push(r.w);
+    if (r.ip_hash != null) s.buckets[r.period].add(r.ip_hash);
   }
   const alerts = [];
-  for (const { r, recent, base } of series.values()) {
-    if (recent.length < minInstalls || base.length < minInstalls) continue;
+  const enough = (values, buckets) => values.length >= minInstalls && buckets.size >= minBuckets;
+  for (const { r, recent, base, buckets } of series.values()) {
+    if (!enough(recent, buckets.recent) || !enough(base, buckets.base)) continue;
     const b = median(base);
     if (!b) continue;
     const change = median(recent) / b - 1;

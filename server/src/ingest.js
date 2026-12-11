@@ -2,7 +2,7 @@ import { dayOf, dayStart, medians, sampleColumns, DAY } from './aggregate.js';
 import { runBatch } from './db.js';
 
 const HOUR = 3600000;
-export const LIMITS = { perInstallPerDay: 300, perIpPerDay: 1000, installsPerIp: 3, installWindowDays: 7 };
+export const LIMITS = { perInstallPerDay: 300, perIpPerDay: 1000, installsPerIp: 20, installWindowDays: 7 };
 
 // Returns an error message when this request would go over a limit, else null.
 // Reads at most 48 usage rows and a handful of ip_installs rows.
@@ -48,10 +48,10 @@ export async function storeSamples(db, samples, ipHash, now) {
       .bind(ipHash, installId, now),
   );
   await runBatch(db, writes);
-  await refreshInstallDaily(db, [...touched.values()]);
+  await refreshInstallDaily(db, [...touched.values()], ipHash);
 }
 
-export async function refreshInstallDaily(db, keys) {
+export async function refreshInstallDaily(db, keys, ipHash) {
   if (!keys.length) return;
   const read = db.prepare(
     `SELECT input, output, cache_write, cache_read, weighted FROM samples
@@ -59,10 +59,10 @@ export async function refreshInstallDaily(db, keys) {
   );
   const reads = await runBatch(db, keys.map((k) => read.bind(k.install_id, k.tool, k.win, dayStart(k.day), dayStart(k.day) + DAY, k.plan_key, k.model)));
   const upsert = db.prepare(
-    `INSERT INTO install_daily (tool, plan_key, win, model, day, install_id, input, output, cache_write, cache_read, weighted, samples)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO install_daily (tool, plan_key, win, model, day, install_id, ip_hash, input, output, cache_write, cache_read, weighted, samples)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (tool, plan_key, win, model, day, install_id) DO UPDATE SET
-       input = excluded.input, output = excluded.output, cache_write = excluded.cache_write, cache_read = excluded.cache_read,
+       ip_hash = excluded.ip_hash, input = excluded.input, output = excluded.output, cache_write = excluded.cache_write, cache_read = excluded.cache_read,
        weighted = excluded.weighted, samples = excluded.samples`,
   );
   const writes = [];
@@ -70,7 +70,7 @@ export async function refreshInstallDaily(db, keys) {
     const rows = reads[i].results;
     if (!rows.length) return;
     const m = medians(rows);
-    writes.push(upsert.bind(k.tool, k.plan_key, k.win, k.model, k.day, k.install_id, m.input, m.output, m.cache_write, m.cache_read, m.weighted, rows.length));
+    writes.push(upsert.bind(k.tool, k.plan_key, k.win, k.model, k.day, k.install_id, ipHash, m.input, m.output, m.cache_write, m.cache_read, m.weighted, rows.length));
   });
   await runBatch(db, writes);
 }

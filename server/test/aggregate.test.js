@@ -21,10 +21,11 @@ test('sampleColumns holds the dominant model numbers or NULLs', () => {
   assert.equal(sampleColumns({ tokens: { a: T(50), b: T(50) } }).model, null);
 });
 
-test('combineInstalls takes the median across installs and needs enough installs', () => {
-  const r = (install_id, w, over = {}) => ({ tool: 'claude', plan_key: 'claude/pro', win: '5h', model: 'm', day: '2026-12-10', install_id,
+test('combineInstalls takes the median across installs and needs enough installs and buckets', () => {
+  const r = (install_id, w, over = {}) => ({ tool: 'claude', plan_key: 'claude/pro', win: '5h', model: 'm', day: '2026-12-10', install_id, ip_hash: install_id,
     input: 0, output: w, cache_write: 0, cache_read: 0, weighted: w, samples: 2, ...over });
-  const out = combineInstalls([r('a', 1), r('b', 3), r('c', 50), r('a', 9, { day: '2026-12-11' })], 3);
+  assert.deepEqual(combineInstalls([r('a', 1, { ip_hash: 'x' }), r('b', 3, { ip_hash: 'x' }), r('c', 50, { ip_hash: 'x' })], 3, 2), []);
+  const out = combineInstalls([r('a', 1), r('b', 3, { ip_hash: 'a' }), r('c', 50), r('a', 9, { day: '2026-12-11' })], 3, 2);
   assert.equal(out.length, 1);
   assert.deepEqual({ ...out[0] }, { tool: 'claude', plan_key: 'claude/pro', win: '5h', model: 'm', day: '2026-12-10',
     input: 0, output: 3, cache_write: 0, cache_read: 0, weighted: 3, installs: 3, samples: 6 });
