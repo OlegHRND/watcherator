@@ -7,6 +7,7 @@ const d = (day, weighted, over = {}) => ({
   tool: 'claude', plan_key: 'claude/max_5x', win: '5h', model: 'claude-opus-5-5', day,
   input: 10, output: weighted, cache_write: 0, cache_read: 2000, weighted, installs: 7, samples: 20, ...over,
 });
+const NOW = Date.parse('2026-12-11T00:00:00Z');
 const alert = { tool: 'claude', plan_key: 'claude/max_5x', win: '5h', model: 'claude-opus-5-5', direction: 'smaller', change_pct: -22, since_day: '2026-12-08', reporters: 31 };
 
 test('buildSummary groups daily rows into cards with history', () => {
@@ -27,10 +28,10 @@ test('helpers', () => {
 });
 
 test('page shows the red banner only when an alert is active, and escapes text', () => {
-  const withAlert = renderPage(buildSummary([d('2026-12-10', 90)], [alert], Date.now()));
+  const withAlert = renderPage(buildSummary([d('2026-12-10', 90)], [alert], NOW));
   assert.match(withAlert, /class="banner"/);
   assert.match(withAlert, /22% smaller/);
-  const calm = renderPage(buildSummary([d('2026-12-10', 90, { model: '<script>' })], [], Date.now()));
+  const calm = renderPage(buildSummary([d('2026-12-10', 90, { model: '<script>' })], [], NOW));
   assert.doesNotMatch(calm, /class="banner"/);
   assert.doesNotMatch(calm, /<script>/);
 });
@@ -41,7 +42,21 @@ test('empty page says data is still coming in', () => {
 
 test('about page and RSS', () => {
   assert.match(renderAbout(), /median/);
-  const rss = renderFeed([alert], 'https://w.test');
+  const rss = renderFeed([{ ...alert, id: 7, created_at: Date.parse('2026-12-10T05:00:00Z') }], 'https://w.test');
   assert.match(rss, /<rss version="2.0">/);
   assert.match(rss, /22% smaller/);
+  assert.match(rss, /watcherator-alert-7/);
+  assert.match(rss, /Thu, 10 Dec 2026 05:00:00 GMT/);
+});
+
+test('buildSummary drops models older than 7 days and cards left empty', () => {
+  const s = buildSummary([d('2026-12-01', 50, { model: 'old' }), d('2026-12-02', 60, { win: '7d' }), d('2026-12-04', 70)], [], NOW);
+  assert.equal(s.cards.length, 1);
+  assert.deepEqual(s.cards[0].models.map((m) => m.model), ['claude-opus-5-5']);
+});
+
+test('unknown window or tool falls back to the raw name', () => {
+  assert.match(alertText({ ...alert, win: '1d' }), /: 1d appears/);
+  assert.match(alertText({ ...alert, tool: 'gemini' }), /^gemini /);
+  assert.match(renderPage(buildSummary([d('2026-12-10', 90, { win: '1d', tool: 'gemini' })], [], NOW)), /gemini · Max 5x · 1d/);
 });

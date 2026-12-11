@@ -17,7 +17,7 @@ export function fmt(n) {
 }
 
 export function alertText(a) {
-  return `${TOOL_NAMES[a.tool] ?? a.tool} ${planName(a.plan_key)} (${a.model}): ${WINDOW_NAMES[a.win]} appears ~${Math.abs(a.change_pct)}% ${a.direction} since ${a.since_day} (${a.reporters} reporters)`;
+  return `${TOOL_NAMES[a.tool] ?? a.tool} ${planName(a.plan_key)} (${a.model}): ${WINDOW_NAMES[a.win] ?? a.win} appears ~${Math.abs(a.change_pct)}% ${a.direction} since ${a.since_day} (${a.reporters} reporters)`;
 }
 
 function sparkline(history, w = 260, h = 50) {
@@ -85,7 +85,7 @@ export function renderAbout() {
     `<main><h1>How it's measured</h1>
 <p>Claude Code and Codex record every message's token counts on your computer and report how much of your plan's 5-hour and weekly limit you have used. Each time that number goes up by exactly one percent, the collector adds up the tokens spent since the previous one-percent step, split by model and type (input, output, cache write, cache read), and sends that sample anonymously.</p>
 <p>Samples are dropped when the limit window resets mid-way, when the percentage jumps by two or more, and when almost no tokens were used locally (the percentage was probably used on another device).</p>
-<p>The site first takes each install's own median for the day, then the median across installs, so one heavy or dishonest reporter cannot move the number.</p>
+<p>The site first takes each install's own median for the day, then the median across installs, so one heavy or dishonest reporter cannot move the number. A day is shown only when at least 3 installs reported it, and a model disappears from the page after 7 days without data.</p>
 <p>To compare over time, each sample gets one weight score: output tokens count fully, input 0.2×, cache writes 0.25×, cache reads 0.02× (API price ratios). A red banner appears when the last 3 days differ from the 14 days before by more than 15%, with at least 5 reporters on each side.</p>
 <p><strong>Known bias:</strong> using the same subscription in a browser or phone while coding makes one percent look smaller than it is. The medians soften this, but they cannot remove it.</p>
 <p><strong>Privacy:</strong> only token counts, model names, plan name, limit window, times and a random install ID are sent. No prompts, files, project names, emails or keys. Run <code>npx watcherator show</code> to see exactly what was sent.</p>
@@ -93,10 +93,10 @@ export function renderAbout() {
   );
 }
 
-export function renderFeed(alerts, baseUrl) {
-  const items = alerts
+export function renderFeed(events, baseUrl) {
+  const items = events
     .map(
-      (a) => `<item><title>${esc(alertText(a))}</title><link>${esc(baseUrl)}/</link><guid isPermaLink="false">${esc([a.tool, a.plan_key, a.win, a.model, a.since_day].join(':'))}</guid><pubDate>${new Date(`${a.since_day}T00:00:00Z`).toUTCString()}</pubDate></item>`,
+      (a) => `<item><title>${esc(alertText(a))}</title><link>${esc(baseUrl)}/</link><guid isPermaLink="false">watcherator-alert-${esc(a.id)}</guid><pubDate>${new Date(a.created_at).toUTCString()}</pubDate></item>`,
     )
     .join('');
   return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Watcherator: AI subscription limit changes</title><link>${esc(baseUrl)}/</link><description>Community-measured changes in AI subscription usage limits</description>${items}</channel></rss>`;
