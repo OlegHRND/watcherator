@@ -36,7 +36,7 @@ moves from N to N+1.
 
 | Tool | Token counts | Usage percentage | Plan label |
 |---|---|---|---|
-| Claude Code | `~/.claude/projects/**/*.jsonl`, `message.usage` per assistant message | status line input JSON: `rate_limits.five_hour.used_percentage`, `rate_limits.seven_day.used_percentage` | `~/.claude/.credentials.json`: `subscriptionType`, `rateLimitTier` (e.g. `default_claude_max_5x`) |
+| Claude Code | `~/.claude/projects/**/*.jsonl`, `message.usage` per assistant message | status line input JSON: `rate_limits.five_hour.used_percentage`, `rate_limits.seven_day.used_percentage`; in VS Code: `rate_limit_event` lines on Claude's stdout (`unifiedWindows.*.utilization`), captured by the launcher | `~/.claude/.credentials.json`: `subscriptionType`, `rateLimitTier` (e.g. `default_claude_max_5x`) |
 | Codex CLI | `~/.codex/sessions/**/*.jsonl`, `token_count` events (`last_token_usage`, or deltas of cumulative `total_token_usage`); model from `turn_context` | same files: `rate_limits.primary` (300 min) and `rate_limits.secondary` (10080 min) `used_percent` | `~/.codex/auth.json`: `id_token` claim `chatgpt_plan_type` |
 
 From the credential files the collector reads only the plan fields above. It never reads, stores or sends
@@ -90,6 +90,30 @@ Units:
   `{ts, window, pct, resetsAt}` to `~/.watcherator/claude-pct.jsonl` whenever the whole-number level changes, then runs the
   user's original status line command with the same stdin and prints its output. Any error → just run the
   original. Must add no noticeable delay (append-only write, no network).
+- **Claude in VS Code** (`claude-wrapper`, `vscode`, `vscode-setup`): the VS Code extension never runs the
+  status line, so `install` puts a launcher in its user setting `claudeCode.claudeProcessWrapper` (only when
+  VS Code's user settings folder and an `anthropic.claude-code-*` extension exist). The extension starts
+  `<launcher> <bundledClaudePath> <args...>` without a shell. The launcher runs Claude unchanged (or the
+  user's previous wrapper, kept in `~/.watcherator/claude-wrapper.next`, with the same arguments): stdin and
+  stderr are inherited, stdout bytes are forwarded as they arrive. Each stdout line holding
+  `"type":"rate_limit_event"` is also appended as `{"ts":<ms>,"event":<line>}` to
+  `~/.watcherator/claude-events.jsonl`, unless its `unifiedWindows` part equals the last one written; lines over
+  1 MiB are skipped; capture errors are ignored. `tick` reads that file incrementally: `unifiedWindows.five_hour`
+  / `seven_day` `utilization` (a fraction) × 100 become `5h` / `7d` readings, de-duplicated by level, with
+  another chat's stale lower level skipped. Once fully read and over 5 MiB the file is renamed to
+  `claude-events.old.jsonl`.
+  - Windows: a small C# program (`src/win/claude-wrapper.cs`) compiled at install with the .NET Framework 4
+    `csc.exe` that ships with Windows into `~/.watcherator/claude-wrapper.exe` (the extension needs a real
+    exe). It puts itself in a Job Object with kill-on-close before starting Claude, so ending the launcher
+    ends Claude and its children. If csc is missing the feature is skipped. A launcher locked by running chats
+    is kept (a new version waits for a VS Code restart).
+  - macOS/Linux: an executable script `~/.watcherator/claude-wrapper` (`#!<node>`) running
+    `src/claude-wrapper.js`; it forwards SIGTERM/SIGINT/SIGHUP and exits like Claude.
+  - The setting is edited at text level, keeping comments and formatting; a first-time backup
+    `settings.json.watcherator-backup` is kept; a file that cannot be parsed is left alone and the feature is
+    skipped. `uninstall` restores the previous value (or removes the entry) and deletes the launcher files.
+    `show` prints whether capture is on and when the last VS Code reading arrived. A failure here never
+    blocks the rest of `install`.
 - **readers**: `claude-reader`, `codex-reader`. Incremental (remember file offsets), turn log lines into
   `{ts, model, input, output, cache_write, cache_read}` events and `{ts, window, pct, resets_at}` readings.
   Unknown line shapes are skipped with a warning count.
