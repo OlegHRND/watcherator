@@ -302,3 +302,11 @@ test('install replaces a launcher that a running chat still uses', { skip }, asy
   install(opts);
   assert.deepEqual(fs.readdirSync(p.root).filter((n) => n.startsWith('claude-wrapper.old-')), []);
 });
+
+test('smoke test: the real launcher passes, a broken previous wrapper in the chain fails', { skip }, async () => {
+  const { smokeTest } = await import('../src/vscode-setup.js');
+  const { dir, exe } = freshExe();
+  assert.equal(smokeTest(exe).ok, true);
+  fs.writeFileSync(path.join(dir, 'claude-wrapper.next'), path.join(dir, 'missing-wrapper.exe'));
+  assert.equal(smokeTest(exe).ok, false);
+});

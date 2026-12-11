@@ -132,13 +132,14 @@ const fakeCompile = (calls = []) => (out) => {
   fs.writeFileSync(out, 'fake exe');
 };
 const KEY = 'claudeCode.claudeProcessWrapper';
+const okSmoke = () => ({ ok: true });
 const vsValue = (p) => parseJsonc(fs.readFileSync(p.vscodeSettings, 'utf8'))[KEY];
 
 test('install on Windows builds the launcher, sets the VS Code setting; uninstall restores', () => {
   const before = '{\n  // mine\n  "editor.fontSize": 14,\n}\n';
   const p = vsHome({ settings: before });
   const calls = [];
-  const r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile(calls) } });
+  const r = install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile(calls) } });
   assert.equal(r.vscode, 'VS Code: Claude limit readings on (takes effect in new Claude chats)');
   assert.equal(fs.readFileSync(p.wrapperExe, 'utf8'), 'fake exe');
   assert.equal(vsValue(p), p.wrapperExe);
@@ -147,7 +148,7 @@ test('install on Windows builds the launcher, sets the VS Code setting; uninstal
   assert.equal(config.originalVsCodeWrapper, null);
   assert.match(config.vscodeWrapperHash, /^[0-9a-f]{64}$/);
   // reinstall with the same source keeps the exe
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile(calls) } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile(calls) } });
   assert.equal(calls.length, 1);
   assert.equal(readJson(p.config, null).originalVsCodeWrapper, null);
 
@@ -161,11 +162,11 @@ test('install on Windows builds the launcher, sets the VS Code setting; uninstal
 test('install chains an existing VS Code wrapper and uninstall puts it back', () => {
   const mine = 'D:\\tools\\my-wrapper.exe';
   const p = vsHome({ settings: JSON.stringify({ [KEY]: mine }, null, 2) });
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   assert.equal(fs.readFileSync(p.wrapperNext, 'utf8'), mine);
   assert.equal(vsValue(p), p.wrapperExe);
   // a second install sees our own value and keeps the stored original
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   assert.equal(readJson(p.config, null).originalVsCodeWrapper, mine);
   assert.equal(fs.readFileSync(p.wrapperNext, 'utf8'), mine);
   uninstall({ p, platform: 'win32', run: () => {}, keepData: true });
@@ -181,7 +182,7 @@ test('install never chains to its own launcher and recovers the original from cl
   fs.mkdirSync(p.root, { recursive: true });
   fs.writeFileSync(p.vscodeSettings, JSON.stringify({ [KEY]: p.wrapperExe }));
   fs.writeFileSync(p.wrapperNext, mine + '\n');
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   assert.equal(readJson(p.config, null).originalVsCodeWrapper, mine);
   assert.equal(fs.readFileSync(p.wrapperNext, 'utf8'), mine);
   assert.equal(vsValue(p), p.wrapperExe);
@@ -192,7 +193,7 @@ test('install never chains to its own launcher and recovers the original from cl
   const other = p.wrapperExe.toUpperCase().replace(/\\/g, '/');
   fs.writeFileSync(p.vscodeSettings, JSON.stringify({ [KEY]: other }));
   fs.writeFileSync(p.wrapperNext, other);
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   assert.equal(readJson(p.config, null).originalVsCodeWrapper, null);
   assert.equal(fs.readFileSync(p.wrapperNext, 'utf8'), '');
 
@@ -201,13 +202,13 @@ test('install never chains to its own launcher and recovers the original from cl
   p = { ...vsHome({ settings: '{}' }) };
   const q = paths({ WATCHERATOR_USER_HOME: p.home, WATCHERATOR_HOME: path.join(h, 'wtr-data'), WATCHERATOR_VSCODE_SETTINGS: p.vscodeSettings, WATCHERATOR_VSCODE_EXT_DIR: p.vscodeExtDir });
   fs.writeFileSync(q.vscodeSettings, JSON.stringify({ [KEY]: q.wrapperExe }));
-  install({ p: q, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  install({ p: q, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   assert.equal(fs.readFileSync(q.wrapperNext, 'utf8'), '');
 });
 
 test('install on Linux writes an executable /bin/sh script that knows the install-time node', () => {
   const p = vsHome();
-  const r = install({ p, platform: 'linux', run: () => {}, findNode: () => '/usr/bin/node' });
+  const r = install({ p, platform: 'linux', run: () => {}, findNode: () => '/usr/bin/node', vscode: { smoke: okSmoke } });
   assert.match(r.vscode, /readings on/);
   const script = fs.readFileSync(p.wrapperScript, 'utf8');
   assert.ok(script.startsWith('#!/bin/sh\n'));
@@ -222,38 +223,38 @@ test('install on Linux writes an executable /bin/sh script that knows the instal
 
 test('VS Code part: skipped without the extension, without csc, or with unreadable settings; install still works', () => {
   let p = vsHome({ extension: false });
-  let r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  let r = install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   assert.equal(r.vscode, null);
   assert.ok(!fs.existsSync(p.vscodeSettings));
 
   p = vsHome({ settings: '{}' });
-  r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: null } });
+  r = install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: null } });
   assert.match(r.vscode, /VS Code: skipped .*csc\.exe/);
   assert.equal(fs.readFileSync(p.vscodeSettings, 'utf8'), '{}');
 
   p = vsHome({ settings: '{ "a": ' });
-  r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  r = install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   assert.match(r.vscode, /VS Code: skipped .*settings\.json/);
   assert.equal(fs.readFileSync(p.vscodeSettings, 'utf8'), '{ "a": ');
   assert.ok(fs.existsSync(p.config));
 
   p = vsHome({ settings: '{}' });
-  r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: () => { throw new Error('boom'); } } });
+  r = install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: () => { throw new Error('boom'); } } });
   assert.match(r.vscode, /VS Code: skipped .*boom/);
   assert.ok(fs.existsSync(p.config));
 });
 
 test('a locked launcher: same source is kept, a new source asks for a VS Code restart', () => {
   const p = vsHome({ settings: '{}' });
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   const locked = () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
   // same hash: nothing to do even though the file is locked
-  let r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile(), rename: locked } });
+  let r = install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile(), rename: locked } });
   assert.match(r.vscode, /readings on/);
   const config = readJson(p.config, null);
   config.vscodeWrapperHash = 'old';
   writeJson(p.config, config);
-  r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile(), rename: locked } });
+  r = install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile(), rename: locked } });
   assert.match(r.vscode, /restart VS Code/);
   assert.equal(readJson(p.config, null).vscodeWrapperHash, 'old');
   assert.deepEqual(fs.readdirSync(p.root).filter((n) => n.includes('.tmp')), []);
@@ -261,7 +262,7 @@ test('a locked launcher: same source is kept, a new source asks for a VS Code re
 
 test('a launcher in use is renamed aside and replaced; leftovers go on later installs and ticks', async () => {
   const p = vsHome({ settings: '{}' });
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   // Windows refuses to replace a running exe, but lets it be renamed
   const lockedTarget = (from, to) => {
     if (to === p.wrapperExe && fs.existsSync(to)) throw Object.assign(new Error('busy'), { code: 'EPERM' });
@@ -271,7 +272,7 @@ test('a launcher in use is renamed aside and replaced; leftovers go on later ins
   config.vscodeWrapperHash = 'old';
   writeJson(p.config, config);
   const newCompile = (out) => fs.writeFileSync(out, 'new exe');
-  const r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: newCompile, rename: lockedTarget } });
+  const r = install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: newCompile, rename: lockedTarget } });
   assert.equal(r.vscode, 'VS Code: Claude limit readings on (takes effect in new Claude chats)');
   assert.equal(fs.readFileSync(p.wrapperExe, 'utf8'), 'new exe');
   assert.notEqual(readJson(p.config, null).vscodeWrapperHash, 'old');
@@ -279,25 +280,25 @@ test('a launcher in use is renamed aside and replaced; leftovers go on later ins
   assert.equal(old.length, 1);
   assert.equal(fs.readFileSync(path.join(p.root, old[0]), 'utf8'), 'fake exe');
   // the next tick removes the leftover
-  await tick({ p, fetchImpl: async () => ({ ok: true, status: 200 }) });
+  await tick({ p, fetchImpl: async () => ({ ok: true, status: 200 }), smoke: okSmoke });
   assert.deepEqual(fs.readdirSync(p.root).filter((n) => n.includes('.old-')), []);
   // and so does the next install
   fs.writeFileSync(path.join(p.root, 'claude-wrapper.old-1.exe'), 'x');
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: newCompile } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: newCompile } });
   assert.deepEqual(fs.readdirSync(p.root).filter((n) => n.includes('.old-')), []);
 });
 
 test('uninstall without config.json still restores the setting: original from claude-wrapper.next, else removed', () => {
   const mine = 'D:\\tools\\my-wrapper.exe';
   let p = vsHome({ settings: JSON.stringify({ [KEY]: mine, other: 1 }) });
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   fs.rmSync(p.config);
   uninstall({ p, platform: 'win32', run: () => {}, keepData: false });
   assert.equal(vsValue(p), mine);
   assert.ok(!fs.existsSync(p.root));
 
   p = vsHome({ settings: '{"other": 1}' });
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   fs.rmSync(p.config);
   fs.rmSync(p.wrapperNext);
   uninstall({ p, platform: 'win32', run: () => {}, keepData: false });
@@ -307,7 +308,7 @@ test('uninstall without config.json still restores the setting: original from cl
 
 test('uninstall with an unreadable settings.json keeps the launcher and says how to fix it by hand', () => {
   const p = vsHome({ settings: '{}' });
-  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
   const broken = `{ "${KEY}": "${p.wrapperExe.replace(/\\/g, '\\\\')}", `;
   fs.writeFileSync(p.vscodeSettings, broken);
   const lines = uninstall({ p, platform: 'win32', run: () => {}, keepData: false });
@@ -321,4 +322,25 @@ test('uninstall with an unreadable settings.json keeps the launcher and says how
   uninstall({ p, platform: 'win32', run: () => {}, keepData: false });
   assert.equal(vsValue(p), undefined);
   assert.ok(!fs.existsSync(p.root));
+});
+
+test('install leaves the setting alone when the launcher cannot run (smoke test)', () => {
+  const before = '{\n  "a": 1\n}\n';
+  const p = vsHome({ settings: before });
+  // the fake exe is not a program: the real smoke test fails
+  const r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  assert.equal(r.vscode, 'VS Code: skipped (the launcher could not run on this PC (maybe blocked by security software))');
+  assert.equal(fs.readFileSync(p.vscodeSettings, 'utf8'), before);
+  assert.equal(readJson(p.config, null).vscodeWrapper, undefined);
+});
+
+test('install turns capture off when a launcher that was on can no longer run', () => {
+  const mine = 'D:\\tools\\my-wrapper.exe';
+  const p = vsHome({ settings: JSON.stringify({ [KEY]: mine }) });
+  install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
+  assert.equal(vsValue(p), p.wrapperExe);
+  const r = install({ p, platform: 'win32', run: () => {}, vscode: { smoke: () => ({ ok: false }), csc: 'csc.exe', compile: fakeCompile() } });
+  assert.match(r.vscode, /could not run on this PC/);
+  assert.equal(vsValue(p), mine);
+  assert.equal(readJson(p.config, null).vscodeWrapper, undefined);
 });

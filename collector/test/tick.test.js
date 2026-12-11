@@ -241,3 +241,35 @@ test('claude-events.jsonl is rotated once fully read and over the limit', async 
   // under the limit: kept
   assert.ok(fs.existsSync(p.claudeEvents));
 });
+
+test('tick turns VS Code capture off and restores the setting when the launcher can no longer run', async () => {
+  const { parseJsonc } = await import('../src/vscode.js');
+  const { readJson } = await import('../src/jsonfile.js');
+  const p = paths({ WATCHERATOR_USER_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')), WATCHERATOR_VSCODE_SETTINGS: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')), 'settings.json') });
+  const mine = 'D:\\tools\\my-wrapper.exe';
+  fs.mkdirSync(p.root, { recursive: true });
+  // a launcher that security software emptied: not a program any more
+  fs.writeFileSync(p.wrapperExe, 'quarantined');
+  fs.writeFileSync(p.wrapperNext, mine);
+  fs.writeFileSync(p.vscodeSettings, JSON.stringify({ 'claudeCode.claudeProcessWrapper': p.wrapperExe, a: 1 }));
+  writeJson(p.config, { installId: 'x', endpoint: 'https://x.test', vscodeWrapper: p.wrapperExe, originalVsCodeWrapper: mine });
+  await tick({ p, fetchImpl: async () => ({ ok: true, status: 200 }) });
+  assert.deepEqual(parseJsonc(fs.readFileSync(p.vscodeSettings, 'utf8')), { 'claudeCode.claudeProcessWrapper': mine, a: 1 });
+  const config = readJson(p.config, null);
+  assert.equal(config.vscodeWrapper, undefined);
+  assert.equal(typeof config.vscodeAutoOff?.at, 'number');
+  assert.match(fs.readFileSync(p.log, 'utf8'), /VS Code capture turned off: the launcher could not run on this PC/);
+  assert.ok(!fs.existsSync(p.wrapperExe));
+});
+
+test('tick keeps VS Code capture on while the launcher runs', async () => {
+  const p = paths({ WATCHERATOR_USER_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')), WATCHERATOR_VSCODE_SETTINGS: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')), 'settings.json') });
+  fs.mkdirSync(p.root, { recursive: true });
+  fs.writeFileSync(p.vscodeSettings, JSON.stringify({ 'claudeCode.claudeProcessWrapper': p.wrapperExe }));
+  writeJson(p.config, { installId: 'x', endpoint: 'https://x.test', vscodeWrapper: p.wrapperExe, originalVsCodeWrapper: null });
+  const calls = [];
+  await tick({ p, fetchImpl: async () => ({ ok: true, status: 200 }), smoke: (file) => (calls.push(file), { ok: true }) });
+  assert.deepEqual(calls, [p.wrapperExe]);
+  assert.equal(JSON.parse(fs.readFileSync(p.config, 'utf8')).vscodeWrapper, p.wrapperExe);
+  assert.equal(JSON.parse(fs.readFileSync(p.vscodeSettings, 'utf8'))['claudeCode.claudeProcessWrapper'], p.wrapperExe);
+});

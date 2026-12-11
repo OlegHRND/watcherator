@@ -2,12 +2,15 @@
 // extension's claudeCode.claudeProcessWrapper setting. The launcher runs Claude unchanged and copies its
 // rate_limit_event lines to claude-events.jsonl (read by tick).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { readWrapperSetting, setWrapperSetting, restoreWrapperSetting, KEY } from './vscode.js';
 import { cscPath, compileLauncher, sourceHash, LAUNCHER_SOURCE } from './launcher.js';
 
 export const ON = 'VS Code: Claude limit readings on (takes effect in new Claude chats)';
 const skipped = (why) => `VS Code: skipped (${why})`;
+export const CANNOT_RUN = 'the launcher could not run on this PC (maybe blocked by security software)';
 const isLocked = (e) => ['EBUSY', 'EPERM', 'EACCES'].includes(e?.code);
 
 export function claudeExtensionInstalled(p) {
@@ -145,9 +148,27 @@ export function cleanOldLaunchers(p) {
   }
 }
 
+// Runs the launcher the way the extension does, with node standing in for Claude: <launcher> <node> -e ...
+// It reads claude-wrapper.next, so a previous wrapper in the chain is checked too. ok only when the output is
+// exactly "ok" and the exit code 0, within the timeout. Run from a temp folder.
+export function smokeTest(file, { node = process.execPath, timeout = 10000 } = {}) {
+  let cwd;
+  try {
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'watcherator-smoke-'));
+    const env = { ...process.env };
+    delete env.WATCHERATOR_WRAPPED;
+    const r = spawnSync(file, [node, '-e', "process.stdout.write('ok')"], { cwd, env, timeout, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    return { ok: !r.error && r.status === 0 && String(r.stdout) === 'ok' };
+  } catch {
+    return { ok: false };
+  } finally {
+    if (cwd) fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
 // Returns the line for the install output, or null when VS Code with the Claude extension is not here.
 // Updates config (vscodeWrapper, originalVsCodeWrapper, vscodeWrapperHash) only on success.
-export function setupVsCode({ p, platform = process.platform, config, node = process.execPath, csc = cscPath(), compile = compileLauncher, rename = fs.renameSync }) {
+export function setupVsCode({ p, platform = process.platform, config, node = process.execPath, csc = cscPath(), compile = compileLauncher, rename = fs.renameSync, smoke = smokeTest }) {
   if (!vscodePresent(p)) return null;
   const current = readWrapperSetting(p.vscodeSettings);
   if (!current.ok) return skipped('VS Code settings.json could not be read, so it was left alone');
@@ -161,10 +182,16 @@ export function setupVsCode({ p, platform = process.platform, config, node = pro
     ? originalWrapper(p, config)
     : typeof current.value === 'string' && current.value.trim() ? current.value : null;
   fs.writeFileSync(p.wrapperNext, original ?? '');
+  if (!smoke(launcher.file).ok) {
+    // a launcher that was on and no longer runs would break Claude in VS Code: turn it off
+    if (isOurs(current.value, config, p)) teardownVsCode({ p, config });
+    return skipped(CANNOT_RUN);
+  }
   const set = setWrapperSetting(p.vscodeSettings, launcher.file);
   if (!set.ok) return skipped(`${set.reason}, so it was left alone`);
   config.vscodeWrapper = launcher.file;
   config.originalVsCodeWrapper = original;
+  delete config.vscodeAutoOff;
   return launcher.note ? `${ON}; ${launcher.note}` : ON;
 }
 
@@ -199,6 +226,22 @@ export function teardownVsCode({ p, config, again = 'npx watcherator vscode off'
   delete config.originalVsCodeWrapper;
   delete config.vscodeWrapperHash;
   return { ok: true, lines };
+}
+
+// Each tick: when capture is on, check that the launcher still runs (security software may quarantine it
+// later). If it does not, even on a second try, restore the original setting and mark capture off.
+export function checkVsCode({ p, config, now = Date.now(), smoke = smokeTest, log = () => {} }) {
+  cleanOldLaunchers(p);
+  if (!config.vscodeWrapper) return { changed: false };
+  if (smoke(config.vscodeWrapper).ok || smoke(config.vscodeWrapper).ok) return { changed: false };
+  const r = teardownVsCode({ p, config, again: 'npx watcherator vscode off' });
+  if (!r.ok) {
+    log(`VS Code launcher could not run; ${r.lines.join(' ')}`);
+    return { changed: false };
+  }
+  config.vscodeAutoOff = { at: now };
+  log(`VS Code capture turned off: ${CANNOT_RUN}; the original claudeCode.claudeProcessWrapper setting was restored`);
+  return { changed: true };
 }
 
 // For show: is capture on, and when did the last VS Code reading arrive.
