@@ -1,0 +1,38 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { recordReadings, runOriginal } from '../src/statusline.js';
+import { paths } from '../src/paths.js';
+import { readJsonl } from '../src/jsonfile.js';
+
+const input = (five, seven) =>
+  JSON.stringify({ model: {}, rate_limits: { five_hour: { used_percentage: five, resets_at: 1000 }, seven_day: { used_percentage: seven, resets_at: 9000 } } });
+
+test('writes a reading only when the whole-number level changes', () => {
+  const p = paths({ WATCHERATOR_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')) });
+  assert.equal(recordReadings(p, input(3.2, 1), 100), 2);
+  assert.equal(recordReadings(p, input(3.9, 1), 200), 0);
+  assert.equal(recordReadings(p, input(4.0, 1), 300), 1);
+  assert.deepEqual(readJsonl(p.claudePct), [
+    { ts: 100, window: '5h', pct: 3.2, resetsAt: 1000 },
+    { ts: 100, window: '7d', pct: 1, resetsAt: 9000 },
+    { ts: 300, window: '5h', pct: 4, resetsAt: 1000 },
+  ]);
+});
+
+test('ignores input without rate limits or broken JSON', () => {
+  const p = paths({ WATCHERATOR_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')) });
+  assert.equal(recordReadings(p, '{"model":{}}', 1), 0);
+  assert.equal(recordReadings(p, 'nope', 1), 0);
+});
+
+test('runOriginal passes stdin through to the original command', () => {
+  const out = runOriginal(`node -e "process.stdin.pipe(process.stdout)"`, 'hello');
+  assert.equal(out, 'hello');
+});
+
+test('runOriginal returns empty output when the command fails', () => {
+  assert.equal(runOriginal('this-command-does-not-exist-xyz', 'x'), '');
+});
