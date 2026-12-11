@@ -66,16 +66,21 @@ export function validateSample(s, now) {
   };
 }
 
+// A malformed body (not an object, no samples array, more than 50, several install ids) fails as a whole.
+// Otherwise each sample is judged alone: the good ones are kept and the bad ones listed in rejected.
+// Fails only when no sample is good.
 export function validateBatch(body, now) {
   if (!isPlainObject(body) || !Array.isArray(body.samples) || body.samples.length < 1 || body.samples.length > 50) {
     return fail('samples must be an array of 1-50 items');
   }
+  if (new Set(body.samples.map((s) => (isPlainObject(s) ? s.install_id : undefined))).size !== 1) return fail('one install per request');
   const value = [];
-  for (const s of body.samples) {
+  const rejected = [];
+  body.samples.forEach((s, index) => {
     const r = validateSample(s, now);
-    if (!r.ok) return r;
-    value.push(r.value);
-  }
-  if (new Set(value.map((v) => v.install_id)).size !== 1) return fail('one install per request');
-  return { ok: true, value };
+    if (r.ok) value.push(r.value);
+    else rejected.push({ index, error: r.error });
+  });
+  if (!value.length) return { ok: false, error: rejected[0].error, rejected };
+  return { ok: true, value, rejected };
 }

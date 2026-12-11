@@ -40,3 +40,13 @@ test('show reports the last background run and warns when it is old or missing',
   assert.ok(lines.includes('Last background run: never'));
   assert.ok(lines.some((l) => /warning/i.test(l)));
 });
+
+test('show names plans that are not supported yet', () => {
+  const p = setup({ lastTickAt: 1000 });
+  fs.mkdirSync(path.join(p.codexDir, 'sessions'), { recursive: true });
+  const jwt = ['e30', Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_plan_type: 'go' } })).toString('base64url'), 's'].join('.');
+  writeJson(path.join(p.codexDir, 'auth.json'), { tokens: { id_token: jwt } });
+  const lines = run(p, 1000);
+  assert.ok(lines.includes('Not supported yet: codex/go (your numbers are not sent)'));
+  assert.ok(lines.includes('Watching: no tools found'));
+});

@@ -133,3 +133,12 @@ test('the same Claude message id in two files is counted once', async () => {
   const claude = posted.find((s) => s.tool === 'claude');
   assert.equal(claude.tokens['claude-opus-5-5'].output, 3500);
 });
+
+test('tick skips a tool whose plan is not supported yet', async () => {
+  const now = Date.now();
+  const p = fakeHome(now);
+  writeJson(path.join(p.codexDir, 'auth.json'), { tokens: { id_token: jwt({ 'https://api.openai.com/auth': { chatgpt_plan_type: 'go' } }) } });
+  const posted = [];
+  await tick({ p, now, fetchImpl: async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; } });
+  assert.deepEqual(posted.map((s) => s.tool), ['claude']);
+});

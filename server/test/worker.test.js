@@ -20,7 +20,7 @@ test('good POST is stored, with no CORS header', async () => {
   const env = setup();
   const res = await post(env, good());
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, accepted: 1 });
+  assert.deepEqual(await res.json(), { ok: true, accepted: 1, rejected: [] });
   assert.equal(res.headers.get('access-control-allow-origin'), null);
   assert.equal(env.DB.rows('SELECT COUNT(*) AS n FROM samples')[0].n, 1);
   assert.equal(env.DB.rows('SELECT COUNT(*) AS n FROM install_daily')[0].n, 1);
@@ -111,4 +111,24 @@ test('scheduled awaits the recompute and logs errors', async () => {
     console.error = orig;
   }
   assert.equal(logged.length, 1);
+});
+
+test('mixed batch: the good samples are stored, the bad one is reported, limits count only accepted', async () => {
+  const env = setup();
+  const now = Date.now();
+  const res = await post(env, { samples: [wire(1, now - 60000), wire(1, now - 120000, { plan_key: 'codex/go' }), wire(1, now - 180000)] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, accepted: 2, rejected: [{ index: 1, error: 'bad plan_key' }] });
+  assert.equal(env.DB.rows('SELECT COUNT(*) AS n FROM samples')[0].n, 2);
+  assert.equal(env.DB.rows("SELECT SUM(n) AS n FROM usage WHERE key LIKE 'i:%'")[0].n, 2);
+});
+
+test('400 when every sample is bad, or install ids are mixed', async () => {
+  const env = setup();
+  const now = Date.now();
+  const all = await post(env, { samples: [wire(1, now - 60000, { window: '1d' }), wire(1, now - 120000, { plan_key: 'x' })] });
+  assert.equal(all.status, 400);
+  assert.equal((await all.json()).rejected.length, 2);
+  assert.equal((await post(env, { samples: [wire(1, now - 60000), wire(2, now - 120000)] })).status, 400);
+  assert.equal(env.DB.rows('SELECT COUNT(*) AS n FROM samples')[0].n, 0);
 });

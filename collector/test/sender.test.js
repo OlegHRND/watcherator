@@ -50,3 +50,11 @@ test('trims sent.jsonl to the last 1000 lines after a flush', async () => {
   assert.equal(sent.length, 1000);
   assert.equal(sent.at(-1).sample.i, 1099);
 });
+
+test('logs one line when the server accepts a batch but rejects some samples', async () => {
+  const p = setup(3);
+  const logs = [];
+  const fetchImpl = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true, accepted: 2, rejected: [{ index: 1, error: 'bad plan_key' }] }) });
+  assert.deepEqual(await flush({ p, endpoint: 'https://x.test', fetchImpl, log: (m) => logs.push(m) }), { sent: 3, remaining: 0 });
+  assert.deepEqual(logs, ['server rejected 1 of 3 samples, first: bad plan_key']);
+});

@@ -1,5 +1,6 @@
 import { readJson, readJsonl } from './jsonfile.js';
 import { detectTools } from './detect.js';
+import { describeTools } from './supported.js';
 
 const STALE_MIN = 30;
 
@@ -8,7 +9,7 @@ export function show({ p, out = console.log, now = Date.now() }) {
   if (!config) return out('Watcherator is not installed. Run: npx watcherator install');
   out(`Install ID (random, not linked to you): ${config.installId}`);
   out(`Sends to: ${process.env.WATCHERATOR_ENDPOINT || config.endpoint}`);
-  out(`Watching: ${detectTools(p).map((t) => t.planKey).join(', ') || 'no tools found'}`);
+  for (const line of describeTools(detectTools(p))) out(line);
   const lastTickAt = readJson(p.state, null)?.lastTickAt;
   if (typeof lastTickAt === 'number') {
     const minutes = Math.max(0, Math.floor((now - lastTickAt) / 60000));

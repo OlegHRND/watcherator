@@ -9,6 +9,7 @@ import { parseCodexLine } from './codex-reader.js';
 import { mergeEvents, prune, levelOf, levelChanged } from './store.js';
 import { buildSamples } from './sampler.js';
 import { flush } from './sender.js';
+import { isSupportedPlan } from './supported.js';
 
 const LOCK_MAX_AGE_MS = 10 * 60 * 1000;
 
@@ -111,6 +112,7 @@ export async function tick({ p, now = Date.now(), fetchImpl = fetch }) {
     const queued = [];
     const seen = new Set();
     for (const { tool, planKey } of detectTools(p)) {
+      if (!isSupportedPlan(planKey)) continue;
       const data = (state.data[tool] ??= { events: [], readings: [] });
       if (tool === 'claude') ingestClaude(p, state, data, now, seen);
       else ingestCodex(p, state, data, now, seen);

@@ -74,3 +74,16 @@ const bad = [
 for (const [name, body] of bad) {
   test(`rejects: ${name}`, () => assert.equal(validateBatch(body, NOW).ok, false));
 }
+
+test('a bad sample is rejected alone; the good ones are kept with their index', () => {
+  const r = validateBatch({ samples: [sample(), sample({ plan_key: 'codex/go', ended_at: NOW - 120000 }), sample({ ended_at: NOW - 180000 })] }, NOW);
+  assert.equal(r.ok, true);
+  assert.equal(r.value.length, 2);
+  assert.deepEqual(r.rejected, [{ index: 1, error: 'bad plan_key' }]);
+});
+
+test('a batch where every sample is bad fails and lists each rejection', () => {
+  const r = validateBatch({ samples: [sample({ window: '1d' }), sample({ pct_to: 99 })] }, NOW);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.rejected.map((x) => x.index), [0, 1]);
+});

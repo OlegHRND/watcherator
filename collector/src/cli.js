@@ -4,6 +4,7 @@ import { install, uninstall } from './install.js';
 import { tick } from './tick.js';
 import { statusline } from './statusline.js';
 import { show } from './show.js';
+import { describeTools } from './supported.js';
 
 const HELP = `watcherator: measures how many tokens 1% of your AI subscription limit buys
 
@@ -18,7 +19,8 @@ export async function main(args, { p = paths() } = {}) {
   switch (cmd) {
     case 'install': {
       const { tools } = install({ p });
-      console.log(`Watcherator is on. Watching: ${tools.map((t) => t.planKey).join(', ')}`);
+      console.log('Watcherator is on.');
+      for (const line of describeTools(tools)) console.log(line);
       const r = await tick({ p }).catch((e) => ({ error: e.message }));
       if (r.error) console.log(`First pass failed (will retry in 5 minutes): ${r.error}`);
       else console.log(`First pass: ${r.queued} samples found, ${r.sent} sent.`);

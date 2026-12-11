@@ -59,13 +59,13 @@ async function handleSamples(request, env) {
   }
   const now = Date.now();
   const v = validateBatch(body, now);
-  if (!v.ok) return postReply({ error: v.error }, 400);
+  if (!v.ok) return postReply(v.rejected ? { error: v.error, rejected: v.rejected } : { error: v.error }, 400);
   const installId = v.value[0].install_id;
   const ipHash = await hashIp(env.IP_SALT, request.headers.get('cf-connecting-ip') ?? 'unknown');
   const limited = await checkLimits(env.DB, { installId, ipHash, count: v.value.length, now });
   if (limited) return postReply({ error: limited }, 429);
   await storeSamples(env.DB, v.value, ipHash, now);
-  return postReply({ ok: true, accepted: v.value.length });
+  return postReply({ ok: true, accepted: v.value.length, rejected: v.rejected });
 }
 
 export default {
