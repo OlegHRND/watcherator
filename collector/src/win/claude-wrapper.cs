@@ -12,6 +12,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Text;
 using System.Threading;
 
@@ -320,7 +321,10 @@ static class ClaudeWrapper
             Buffer.BlockCopy(buf, 0, record, head.Length, len);
             record[record.Length - 2] = (byte)'}';
             record[record.Length - 1] = (byte)'\n';
-            using (FileStream fs = new FileStream(eventsPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            // append-only access (no write access): Windows puts each write at the current end of the file in
+            // one step, so launchers of parallel chats never overwrite each other's lines. Buffer size 1 = one
+            // WriteFile per record.
+            using (FileStream fs = new FileStream(eventsPath, FileMode.Append, FileSystemRights.AppendData, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.None))
             {
                 fs.Write(record, 0, record.Length);
             }

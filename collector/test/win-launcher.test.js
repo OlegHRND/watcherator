@@ -197,6 +197,35 @@ test('launcher: a program Claude starts with "start" outlives a killed launcher;
   }
 });
 
+test('launcher: launchers writing events at the same time never overwrite each other', { skip }, async () => {
+  const { dir, exe } = freshExe();
+  const child = path.join(dir, 'many.cjs');
+  // distinct events (each has its own utilization), padded so writes take a while
+  fs.writeFileSync(child, `
+const id = process.argv[2];
+const pad = 'p'.repeat(3000);
+let out = '';
+for (let i = 0; i < 400; i++) out += JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: { utilization: i / 1000, id } } }, pad, uuid: id + i }) + '\\n';
+process.stdout.write(out);
+`);
+  const runs = ['a', 'b', 'c', 'd'].map((id) => new Promise((res) => {
+    const w = spawn(exe, [process.execPath, child, id], { stdio: ['ignore', 'ignore', 'inherit'] });
+    w.on('exit', res);
+  }));
+  await Promise.all(runs);
+  const lines = fs.readFileSync(path.join(dir, 'claude-events.jsonl'), 'utf8').split('\n').filter(Boolean);
+  const bad = lines.filter((l) => {
+    try {
+      JSON.parse(l);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  assert.equal(bad.length, 0, 'mangled lines');
+  assert.equal(lines.length, 1600);
+});
+
 test('launcher: adds little latency to a round trip', { skip }, async () => {
   const { dir, exe } = freshExe();
   const child = path.join(dir, 'echo.mjs');
