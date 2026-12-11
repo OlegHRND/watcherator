@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createCapture } from '../src/claude-wrapper.js';
 import { EVENT, fakeChild, expectedOut } from './fake-claude.js';
 
@@ -95,7 +96,21 @@ test('wrapper: SIGTERM is forwarded and re-raised', { skip: process.platform ===
   assert.equal(signal, 'SIGTERM');
 });
 
-test('the installed macOS/Linux script runs the wrapper', async () => {
+// The macOS/Linux launcher is a /bin/sh script; Git Bash's sh runs it on Windows.
+const SH = process.platform === 'win32' ? (spawnSync('where', ['sh']).stdout?.toString().split(/\r?\n/)[0].trim() || 'sh') : 'sh';
+const shSkip = spawnSync(SH, ['-c', 'exit 0']).status === 0 ? false : 'no sh';
+// the environment with PATH (any casing) replaced
+const withPath = (value) => {
+  const env = { WATCHERATOR_WRAPPED: '' };
+  for (const [k, v] of Object.entries(process.env)) if (k.toUpperCase() !== 'PATH' && k !== 'WATCHERATOR_WRAPPED') env[k] = v;
+  env.PATH = value;
+  return env;
+};
+const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const runScript = (script, argv, env = { ...process.env, WATCHERATOR_WRAPPED: '' }) =>
+  spawnSync(SH, [script, ...argv], { input: 'hello stdin', env, timeout: 15000 });
+
+test('the installed macOS/Linux script runs the wrapper', { skip: shSkip }, async () => {
   const { paths } = await import('../src/paths.js');
   const { install } = await import('../src/install.js');
   const { writeJson } = await import('../src/jsonfile.js');
@@ -105,11 +120,58 @@ test('the installed macOS/Linux script runs the wrapper', async () => {
   writeJson(path.join(p.claudeDir, '.credentials.json'), { claudeAiOauth: { subscriptionType: 'pro' } });
   fs.mkdirSync(path.dirname(p.vscodeSettings), { recursive: true });
   fs.mkdirSync(path.join(p.vscodeExtDir, 'anthropic.claude-code-2.1.341-linux-x64'), { recursive: true });
-  install({ p, platform: 'linux', run: () => {}, findNode: () => process.execPath, endpoint: 'https://x.test' });
+  install({ p, platform: 'linux', run: () => {}, findNode: () => process.execPath, endpoint: 'https://x.test', enableVsCode: true, vscode: { smoke: () => ({ ok: true }) } });
+  assert.ok(fs.readFileSync(p.wrapperScript, 'utf8').startsWith('#!/bin/sh\n'));
   const child = fakeChild(tmp());
-  // run the script the way a shebang would: node <script> <bundled> <args>
-  const r = spawnSync(process.execPath, [p.wrapperScript, process.execPath, child, '--z'], { input: 'hello stdin' });
+  const r = runScript(p.wrapperScript, [process.execPath, child, '--z']);
   assert.equal(r.stdout.toString('utf8'), expectedOut(['--z']));
   assert.equal(r.status, 3);
   assert.equal(events(p.root).length, 1);
+});
+
+test('launcher script: paths with spaces and quotes; missing node or app runs Claude directly', { skip: shSkip }, async () => {
+  const { posixLauncherScript } = await import('../src/vscode-setup.js');
+  const base = tmp();
+  // our app folder, with a space and a quote in its path
+  const app = path.join(base, "my app's copy");
+  fs.cpSync(path.join(PKG, 'src'), path.join(app, 'src'), { recursive: true });
+  fs.copyFileSync(path.join(PKG, 'package.json'), path.join(app, 'package.json'));
+  const root = path.join(base, 'data dir');
+  fs.mkdirSync(root);
+  const child = fakeChild(tmp());
+  const script = (node, appDir = app) => {
+    const file = path.join(root, 'claude-wrapper');
+    fs.writeFileSync(file, posixLauncherScript({ app: appDir, root, node }));
+    return file;
+  };
+  const hasEvents = () => fs.existsSync(path.join(root, 'claude-events.jsonl'));
+
+  // the node recorded at install
+  let r = runScript(script(process.execPath), [process.execPath, child, 'a b']);
+  assert.equal(r.stdout.toString('utf8'), expectedOut(['a b']));
+  assert.equal(r.status, 3);
+  assert.ok(hasEvents());
+  fs.rmSync(path.join(root, 'claude-events.jsonl'));
+
+  // recorded node gone: node from PATH
+  const nodeDir = path.dirname(process.execPath);
+  r = runScript(script(path.join(base, 'gone', 'node')), [process.execPath, child], withPath(nodeDir + path.delimiter + path.dirname(SH)));
+  assert.equal(r.stdout.toString('utf8'), expectedOut([]));
+  assert.ok(hasEvents());
+  fs.rmSync(path.join(root, 'claude-events.jsonl'));
+
+  // no node anywhere: Claude runs directly, nothing captured
+  const noNode = withPath(process.platform === 'win32' ? path.dirname(SH) : '/usr/bin:/bin');
+  if (spawnSync(SH, ['-c', 'command -v node || [ -x /opt/homebrew/bin/node ] || [ -x /usr/local/bin/node ] || [ -x /usr/bin/node ]'], { env: noNode }).status !== 0) {
+    r = runScript(script(path.join(base, 'gone', 'node')), [process.execPath, child, '--q'], noNode);
+    assert.equal(r.stdout.toString('utf8'), expectedOut(['--q']));
+    assert.equal(r.status, 3);
+    assert.ok(!hasEvents());
+  }
+
+  // our app folder missing (mid-reinstall): Claude runs directly
+  r = runScript(script(process.execPath, path.join(base, 'no app')), [process.execPath, child]);
+  assert.equal(r.stdout.toString('utf8'), expectedOut([]));
+  assert.equal(r.status, 3);
+  assert.ok(!hasEvents());
 });

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const MAX_LINE = 1024 * 1024;
 const MARK = '"type":"rate_limit_event"';
@@ -161,3 +162,14 @@ export async function main({ argv = process.argv.slice(2), dir } = {}) {
     process.exit(signal ? 128 + (os.constants.signals[signal] ?? 1) : code ?? 1);
   });
 }
+
+// Run by the launcher script ~/.watcherator/claude-wrapper as: node claude-wrapper.js <dir> <bundledClaude> <args...>
+const self = fileURLToPath(import.meta.url);
+const isMain = () => {
+  try {
+    return !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(self);
+  } catch {
+    return false;
+  }
+};
+if (isMain()) main({ argv: process.argv.slice(3), dir: process.argv[2] });

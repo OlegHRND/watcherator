@@ -3,7 +3,6 @@
 // rate_limit_event lines to claude-events.jsonl (read by tick).
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { readWrapperSetting, setWrapperSetting, restoreWrapperSetting } from './vscode.js';
 import { cscPath, compileLauncher, sourceHash, LAUNCHER_SOURCE } from './launcher.js';
 
@@ -51,12 +50,36 @@ function originalWrapper(p, config) {
   return typeof recorded === 'string' && !isOurs(recorded, config, p) ? recorded : null;
 }
 
+const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+// The macOS/Linux launcher. Plain sh, so a node upgrade (new Cellar/nvm folder) never breaks it: it tries the
+// node found at install, then node on PATH, then the usual places. Without node, or without our app folder
+// (mid-reinstall, deleted), it runs Claude directly: no capture, but Claude always works.
+export function posixLauncherScript({ app, root, node }) {
+  return `#!/bin/sh
+# Watcherator launcher for Claude in VS Code (setting claudeCode.claudeProcessWrapper).
+app=${shQuote(app)}
+root=${shQuote(root)}
+node=${shQuote(node)}
+if [ -f "$app/src/claude-wrapper.js" ]; then
+  if [ ! -x "$node" ]; then
+    node=$(command -v node 2>/dev/null) || node=
+  fi
+  if [ -z "$node" ]; then
+    for n in /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do
+      if [ -x "$n" ]; then node=$n; break; fi
+    done
+  fi
+  if [ -n "$node" ]; then exec "$node" "$app/src/claude-wrapper.js" "$root" "$@"; fi
+fi
+exec "$@"
+`;
+}
+
 // Builds the exe (Windows) or writes the script (macOS/Linux). Returns { file, note }.
 function placeLauncher({ p, platform, config, node, csc, compile, rename }) {
   if (platform !== 'win32') {
-    const module = pathToFileURL(path.join(p.app, 'src', 'claude-wrapper.js')).href;
-    const script = `#!${node}\nimport(${JSON.stringify(module)}).then((m) => m.main({ argv: process.argv.slice(2), dir: ${JSON.stringify(p.root)} }));\n`;
-    fs.writeFileSync(p.wrapperScript, script);
+    fs.writeFileSync(p.wrapperScript, posixLauncherScript({ app: p.app, root: p.root, node }));
     fs.chmodSync(p.wrapperScript, 0o755);
     return { file: p.wrapperScript };
   }

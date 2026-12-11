@@ -204,12 +204,13 @@ test('install never chains to its own launcher and recovers the original from cl
   assert.equal(fs.readFileSync(q.wrapperNext, 'utf8'), '');
 });
 
-test('install on Linux writes an executable script with the node shebang', () => {
+test('install on Linux writes an executable /bin/sh script that knows the install-time node', () => {
   const p = vsHome();
   const r = install({ p, platform: 'linux', run: () => {}, findNode: () => '/usr/bin/node' });
   assert.match(r.vscode, /readings on/);
   const script = fs.readFileSync(p.wrapperScript, 'utf8');
-  assert.ok(script.startsWith('#!/usr/bin/node\n'));
+  assert.ok(script.startsWith('#!/bin/sh\n'));
+  assert.ok(script.includes("node='/usr/bin/node'"));
   assert.ok(script.includes('claude-wrapper.js'));
   if (process.platform !== 'win32') assert.ok(fs.statSync(p.wrapperScript).mode & 0o100);
   assert.equal(vsValue(p), p.wrapperScript);
