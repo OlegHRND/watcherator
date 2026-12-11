@@ -1,0 +1,112 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createD1 } from './d1-shim.js';
+import { DAY, id, stored } from './helpers.js';
+import { storeSamples } from '../src/ingest.js';
+import { recompute } from '../src/recompute.js';
+import { readSnapshotJson, loadAlertEvents } from '../src/db.js';
+
+const NOW = Date.parse('2026-12-20T12:00:00Z');
+const at = (daysAgo, hour = 6) => Date.parse(`2026-12-${String(20 - daysAgo).padStart(2, '0')}T0${hour}:00:00Z`);
+
+// installs report output `base` for days 3..16 ago and `recent` for days 0..2 ago.
+async function seedTrend(db, { baseInstalls, recentInstalls, base = 10000, recent = 7500, plan = 'claude/max_5x' }) {
+  for (let i = 0; i < Math.max(baseInstalls, recentInstalls); i++) {
+    const samples = [];
+    for (let daysAgo = 16; daysAgo >= 0; daysAgo--) {
+      const isRecent = daysAgo < 3;
+      if (isRecent ? i >= recentInstalls : i >= baseInstalls) continue;
+      samples.push(stored(i, at(daysAgo), isRecent ? recent : base, { plan_key: plan }));
+    }
+    await storeSamples(db, samples, 'h', NOW);
+  }
+}
+
+test('insert computes dominant-model columns and install_daily medians', async () => {
+  const db = createD1();
+  const day = at(0);
+  await storeSamples(db, [stored(1, day, 1000), stored(1, day + 1, 3000), stored(1, day + 2, 2000),
+    stored(1, day + 3, 0, { tokens: { 'claude-a': { input: 0, output: 50, cache_write: 0, cache_read: 0 }, 'claude-b': { input: 0, output: 50, cache_write: 0, cache_read: 0 } } })], 'h', NOW);
+  const s = db.rows('SELECT model, output, weighted FROM samples ORDER BY ended_at');
+  assert.deepEqual(s.at(-1), { model: null, output: null, weighted: null });
+  assert.deepEqual(s[0], { model: 'claude-opus-5-5', output: 1000, weighted: 1002 });
+  let [row] = db.rows('SELECT * FROM install_daily');
+  assert.deepEqual({ day: row.day, install_id: row.install_id, output: row.output, input: row.input, weighted: row.weighted, samples: row.samples },
+    { day: '2026-12-20', install_id: id(1), output: 2000, input: 10, weighted: 2002, samples: 3 });
+  await storeSamples(db, [stored(1, day + 4, 5000), stored(1, day + 2, 9999)], 'h', NOW); // second one is a duplicate
+  [row] = db.rows('SELECT * FROM install_daily');
+  assert.equal(row.samples, 4);
+  assert.equal(row.output, 2500);
+});
+
+test('cron writes daily rows only for series with at least 3 installs, for yesterday and today', async () => {
+  const db = createD1();
+  for (let i = 0; i < 3; i++) await storeSamples(db, [stored(i, at(0), 1000 * (i + 1)), stored(i, at(1), 500), stored(i, at(5), 500)], 'h', NOW);
+  for (let i = 0; i < 2; i++) await storeSamples(db, [stored(i, at(0), 1000, { plan_key: 'claude/pro' })], 'h', NOW);
+  await recompute(db, NOW);
+  const rows = db.rows('SELECT plan_key, day, output, installs, samples FROM daily ORDER BY day');
+  assert.deepEqual(rows, [
+    { plan_key: 'claude/max_5x', day: '2026-12-19', output: 500, installs: 3, samples: 3 },
+    { plan_key: 'claude/max_5x', day: '2026-12-20', output: 2000, installs: 3, samples: 3 },
+  ]);
+});
+
+test('alert raised with 5+5 installs, not with 4, and logged once in alert_events', async () => {
+  const db = createD1();
+  await seedTrend(db, { baseInstalls: 5, recentInstalls: 5 });
+  await seedTrend(db, { baseInstalls: 4, recentInstalls: 5, plan: 'claude/pro' });
+  await recompute(db, NOW);
+  const alerts = db.rows('SELECT plan_key, direction, change_pct, since_day, reporters, active FROM alerts');
+  assert.deepEqual(alerts, [{ plan_key: 'claude/max_5x', direction: 'smaller', change_pct: -25, since_day: '2026-12-18', reporters: 5, active: 1 }]);
+  await recompute(db, NOW + 3600000);
+  const events = await loadAlertEvents(db);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].direction, 'smaller');
+  assert.equal(events[0].created_at, NOW);
+});
+
+test('cleanup deactivates alerts not seen for more than 3 days', async () => {
+  const db = createD1();
+  db.sqlite.exec(`INSERT INTO alerts VALUES ('claude','claude/pro','5h','m','smaller',-30,'2026-12-10',6,'2026-12-16',1),
+                                            ('claude','claude/pro','7d','m','smaller',-30,'2026-12-10',6,'2026-12-17',1)`);
+  await recompute(db, NOW);
+  assert.deepEqual(db.rows('SELECT win, active FROM alerts ORDER BY win'), [{ win: '5h', active: 0 }, { win: '7d', active: 1 }]);
+});
+
+test('since_day is kept while the direction holds, reset on a flip or after going inactive', async () => {
+  const db = createD1();
+  await seedTrend(db, { baseInstalls: 5, recentInstalls: 5 });
+  const insert = (direction, since, lastSeen, active) =>
+    db.sqlite.exec(`DELETE FROM alerts; INSERT INTO alerts VALUES ('claude','claude/max_5x','5h','claude-opus-5-5','${direction}',20,'${since}',5,'${lastSeen}',${active})`);
+  const since = () => db.rows('SELECT since_day, direction FROM alerts')[0];
+
+  insert('smaller', '2026-12-12', '2026-12-19', 1);
+  await recompute(db, NOW);
+  assert.deepEqual(since(), { since_day: '2026-12-12', direction: 'smaller' });
+  assert.equal((await loadAlertEvents(db)).length, 0);
+
+  insert('bigger', '2026-12-12', '2026-12-19', 1);
+  await recompute(db, NOW);
+  assert.deepEqual(since(), { since_day: '2026-12-18', direction: 'smaller' });
+  assert.equal((await loadAlertEvents(db)).length, 1);
+
+  insert('smaller', '2026-12-01', '2026-12-05', 0);
+  await recompute(db, NOW);
+  assert.deepEqual(since(), { since_day: '2026-12-18', direction: 'smaller' });
+  assert.equal((await loadAlertEvents(db)).length, 2);
+});
+
+test('snapshot: empty summary before the first cron, then the stored one', async () => {
+  const db = createD1();
+  const empty = JSON.parse(await readSnapshotJson(db, NOW));
+  assert.deepEqual(empty.cards, []);
+  assert.deepEqual(empty.alerts, []);
+  await seedTrend(db, { baseInstalls: 6, recentInstalls: 6 });
+  await recompute(db, NOW);
+  const snap = JSON.parse(await readSnapshotJson(db, NOW + 1));
+  assert.equal(snap.generated_at, new Date(NOW).toISOString());
+  assert.equal(snap.cards.length, 1);
+  assert.equal(snap.cards[0].models[0].latest.installs, 6);
+  assert.equal(snap.alerts.length, 1);
+  assert.equal(db.rows('SELECT COUNT(*) AS n FROM snapshot')[0].n, 1);
+});

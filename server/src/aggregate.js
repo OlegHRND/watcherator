@@ -2,11 +2,17 @@ import { median } from './stats.js';
 import { weighted } from './weights.js';
 
 export const FIELDS = ['input', 'output', 'cache_write', 'cache_read'];
+export const VALUES = [...FIELDS, 'weighted'];
+export const DAY = 86400000;
 
 export const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+export const dayStart = (day) => Date.parse(`${day}T00:00:00Z`);
+export const addDays = (day, n) => dayOf(dayStart(day) + n * DAY);
+export const seriesKey = (r) => [r.tool, r.plan_key, r.win, r.model].join('|');
 
-export function dominantModel(tokens, share = 0.9) {
-  let total = 0;
+// The model holding >= share of the sample's weight, or null. extraWeight is weight from dropped models.
+export function dominantModel(tokens, share = 0.9, extraWeight = 0) {
+  let total = extraWeight;
   let best = null;
   let bestWeight = -1;
   for (const [model, t] of Object.entries(tokens)) {
@@ -20,41 +26,32 @@ export function dominantModel(tokens, share = 0.9) {
   return total > 0 && bestWeight / total >= share ? best : null;
 }
 
-export const seriesKey = (r, model) => [r.tool, r.plan_key, r.win, model].join('|');
-
-// rows carry _model (their dominant model). Each install counts once: its own median first.
-export function combine(rows) {
-  const byInstall = new Map();
-  for (const r of rows) {
-    if (!byInstall.has(r.install_id)) byInstall.set(r.install_id, []);
-    byInstall.get(r.install_id).push(r.tokens[r._model]);
-  }
-  const perInstall = [...byInstall.values()].map((list) => {
-    const o = { weighted: median(list.map(weighted)) };
-    for (const f of FIELDS) o[f] = median(list.map((t) => t[f]));
-    return o;
-  });
-  const out = { installs: perInstall.length, samples: rows.length };
-  for (const f of [...FIELDS, 'weighted']) out[f] = median(perInstall.map((x) => x[f]));
-  return out;
+// Columns stored with each sample: the dominant model's numbers, or all NULL when mixed.
+export function sampleColumns(sample) {
+  const model = dominantModel(sample.tokens, 0.9, sample.dropped_weight ?? 0);
+  if (!model) return { model: null, input: null, output: null, cache_write: null, cache_read: null, weighted: null };
+  const t = sample.tokens[model];
+  return { model, ...Object.fromEntries(FIELDS.map((f) => [f, t[f]])), weighted: weighted(t) };
 }
 
-export function withDominantModel(rows) {
-  return rows.flatMap((r) => {
-    const model = dominantModel(r.tokens);
-    return model ? [{ ...r, _model: model }] : [];
-  });
+// Per-field medians of rows that carry input/output/cache_write/cache_read/weighted.
+export function medians(rows) {
+  return Object.fromEntries(VALUES.map((f) => [f, median(rows.map((r) => r[f]).filter((v) => v != null))]));
 }
 
-export function aggregateDaily(rows) {
+// install_daily rows -> daily rows: per series and day, the median across installs.
+export function combineInstalls(rows, minInstalls) {
   const groups = new Map();
-  for (const r of withDominantModel(rows)) {
-    const key = `${seriesKey(r, r._model)}|${dayOf(r.ended_at)}`;
+  for (const r of rows) {
+    const key = `${seriesKey(r)}|${r.day}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(r);
   }
-  return [...groups.entries()].map(([key, list]) => {
-    const [tool, plan_key, win, model, day] = key.split('|');
-    return { tool, plan_key, win, model, day, ...combine(list) };
-  });
+  const out = [];
+  for (const list of groups.values()) {
+    if (list.length < minInstalls) continue;
+    const { tool, plan_key, win, model, day } = list[0];
+    out.push({ tool, plan_key, win, model, day, ...medians(list), installs: list.length, samples: list.reduce((n, r) => n + r.samples, 0) });
+  }
+  return out;
 }
