@@ -36,3 +36,11 @@ test('runOriginal passes stdin through to the original command', () => {
 test('runOriginal returns empty output when the command fails', () => {
   assert.equal(runOriginal('this-command-does-not-exist-xyz', 'x'), '');
 });
+
+test('does not write a lower level within the same window, but does after a reset', () => {
+  const p = paths({ WATCHERATOR_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')) });
+  assert.equal(recordReadings(p, input(5, 1), 100), 2);
+  assert.equal(recordReadings(p, input(4, 1), 200), 0);
+  const reset = JSON.stringify({ rate_limits: { five_hour: { used_percentage: 1, resets_at: 50000 } } });
+  assert.equal(recordReadings(p, reset, 300), 1);
+});

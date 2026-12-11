@@ -27,7 +27,6 @@ function ingestClaude(p, state, data, now) {
 }
 
 function ingestCodex(p, state, data, now) {
-  data.last ??= {};
   for (const file of listJsonl(path.join(p.codexDir, 'sessions'), { since: now - KEEP_MS })) {
     const entry = state.files[file] ?? { offset: 0, ctx: {} };
     const { lines, offset } = readNewLines(file, entry.offset);
@@ -36,9 +35,11 @@ function ingestCodex(p, state, data, now) {
       if (!r) continue;
       if (r.event) data.events.push(r.event);
       for (const reading of r.readings) {
+        // de-duplicate within this file only; the sampler sorts all readings by time
         const level = levelOf(reading.pct);
-        if (!levelChanged(data.last[reading.window], level, reading.resetsAt)) continue;
-        data.last[reading.window] = { level, resetsAt: reading.resetsAt };
+        entry.ctx.last ??= {};
+        if (!levelChanged(entry.ctx.last[reading.window], level, reading.resetsAt)) continue;
+        entry.ctx.last[reading.window] = { level, resetsAt: reading.resetsAt };
         data.readings.push(reading);
       }
     }

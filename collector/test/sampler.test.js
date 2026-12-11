@@ -44,3 +44,8 @@ test('works on unsorted input', () => {
   const s = buildSamples({ readings: [R(20, 3), R(0, 1), R(10, 2)], events: [E(15, 5000)] });
   assert.equal(s.length, 1);
 });
+
+test('a stale lower level in the same window is ignored completely', () => {
+  const s = buildSamples({ readings: [R(0, 4), R(10, 5), R(15, 4), R(20, 5), R(30, 6)], events: [E(25, 5000)] });
+  assert.deepEqual(s.map((x) => [x.pctFrom, x.pctTo, x.startedAt, x.endedAt]), [[5, 6, 10, 30]]);
+});

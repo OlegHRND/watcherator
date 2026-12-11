@@ -5,14 +5,17 @@ import { levelOf, sameWindow } from './store.js';
 export function findCrossings(readings) {
   const sorted = [...readings].sort((a, b) => a.ts - b.ts);
   const out = [];
+  let prev = sorted[0];
   for (let i = 1; i < sorted.length; i++) {
-    const prev = sorted[i - 1];
     const cur = sorted[i];
     const prevLevel = levelOf(prev.pct);
     const level = levelOf(cur.pct);
+    // a stale lower level (another session's old value) is not a real drop: ignore it entirely
+    if (sameWindow(prev.resetsAt, cur.resetsAt) && level < prevLevel) continue;
     if (!sameWindow(prev.resetsAt, cur.resetsAt)) out.push({ ts: cur.ts, level, clean: false });
     else if (level === prevLevel + 1) out.push({ ts: cur.ts, level, clean: true });
     else if (level !== prevLevel) out.push({ ts: cur.ts, level, clean: false });
+    prev = cur;
   }
   return out;
 }

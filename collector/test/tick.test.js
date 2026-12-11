@@ -68,3 +68,25 @@ test('tick refuses to run before install', async () => {
   const p = paths({ WATCHERATOR_USER_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')) });
   await assert.rejects(tick({ p }), /not installed/);
 });
+
+test('codex readings from interleaved sessions are judged in time order', async () => {
+  const now = Date.now();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
+  const p = paths({ WATCHERATOR_USER_HOME: home });
+  const t = (min) => now - 60 * 60000 + min * 60000;
+  const iso = (min) => new Date(t(min)).toISOString();
+  writeJson(path.join(p.codexDir, 'auth.json'), { tokens: { id_token: jwt({ 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } }) } });
+  const dir = path.join(p.codexDir, 'sessions', '2026', '12', '11');
+  fs.mkdirSync(dir, { recursive: true });
+  const ev = (min, out, pct) => JSON.stringify({ timestamp: iso(min), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 0, cached_input_tokens: 0, output_tokens: out } }, rate_limits: { limit_id: 'codex', primary: { used_percent: pct, window_minutes: 300, resets_at: 8000 } } } });
+  const ctxLine = JSON.stringify({ timestamp: iso(0), type: 'turn_context', payload: { model: 'gpt-6.1-sol' } });
+  // A: 2% -> 3% (min 5), 4% at min 30. B: 4% at min 10 (the real 3 -> 4 crossing).
+  fs.writeFileSync(path.join(dir, 'rollout-a.jsonl'), [ctxLine, ev(1, 10, 2), ev(5, 20, 3), ev(30, 30, 4)].join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'rollout-b.jsonl'), [ctxLine, ev(10, 6000, 4)].join('\n') + '\n');
+  writeJson(p.config, { installId: '11111111-2222-4333-8444-555555555555', endpoint: 'https://x.test' });
+  const posted = [];
+  await tick({ p, now, fetchImpl: async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; } });
+  const s = posted.find((x) => x.window === '5h' && x.pct_from === 3);
+  assert.ok(s, 'the 3 -> 4 sample exists');
+  assert.equal(s.ended_at, t(10));
+});
