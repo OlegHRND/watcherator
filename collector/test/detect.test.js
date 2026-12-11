@@ -20,6 +20,10 @@ test('claudePlanKey falls back to subscription type, null when unknown', () => {
   assert.equal(claudePlanKey(null), null);
 });
 
+test('claudePlanKey uses the subscription type for non-Max tiers', () => {
+  assert.equal(claudePlanKey({ claudeAiOauth: { subscriptionType: 'pro', rateLimitTier: 'default_claude_ai' } }), 'claude/pro');
+});
+
 test('codexPlanKey reads chatgpt_plan_type from the id token', () => {
   const auth = { tokens: { id_token: jwt({ 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } }) } };
   assert.equal(codexPlanKey(auth), 'codex/plus');

@@ -17,8 +17,11 @@ const clean = (s) => String(s).toLowerCase().replace(/[^a-z0-9_.-]/g, '_').slice
 
 // Only plan labels are read. Tokens in these objects are never stored or sent.
 export function claudePlanKey(creds) {
+  // Max tiers carry the multiplier (default_claude_max_5x -> max_5x); other tiers (e.g. default_claude_ai for Pro)
+  // say nothing useful, so the subscription type is used for them.
   const tier = findKey(creds, 'rateLimitTier');
-  if (typeof tier === 'string' && tier) return 'claude/' + clean(tier.replace(/^default_claude_/, ''));
+  const max = typeof tier === 'string' && tier.match(/max_\d+x/);
+  if (max) return 'claude/' + max[0];
   const sub = findKey(creds, 'subscriptionType');
   if (typeof sub === 'string' && sub) return 'claude/' + clean(sub);
   return null;

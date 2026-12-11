@@ -7,7 +7,7 @@ export function paths(env = process.env) {
   return {
     home,
     root,
-    claudeDir: env.WATCHERATOR_CLAUDE_DIR || path.join(home, '.claude'),
+    claudeDir: env.WATCHERATOR_CLAUDE_DIR || env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'),
     codexDir: env.CODEX_HOME || path.join(home, '.codex'),
     config: path.join(root, 'config.json'),
     state: path.join(root, 'state.json'),
