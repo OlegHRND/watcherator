@@ -1,0 +1,68 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseClaudeLine, parseReadingLine } from '../src/claude-reader.js';
+import { parseCodexLine } from '../src/codex-reader.js';
+
+const claudeLine = (over = {}) =>
+  JSON.stringify({
+    type: 'assistant',
+    timestamp: '2026-12-10T17:30:07.811Z',
+    message: {
+      id: 'msg_1',
+      model: 'claude-opus-5-5',
+      usage: { input_tokens: 2, cache_creation_input_tokens: 27707, cache_read_input_tokens: 26209, output_tokens: 88 },
+    },
+    ...over,
+  });
+
+test('parseClaudeLine turns an assistant line into a token event', () => {
+  assert.deepEqual(parseClaudeLine(claudeLine()), {
+    id: 'msg_1', ts: Date.parse('2026-12-10T17:30:07.811Z'), model: 'claude-opus-5-5',
+    input: 2, output: 88, cacheWrite: 27707, cacheRead: 26209,
+  });
+});
+
+test('parseClaudeLine ignores other lines', () => {
+  assert.equal(parseClaudeLine(JSON.stringify({ type: 'user' })), null);
+  assert.equal(parseClaudeLine('not json'), null);
+  assert.equal(parseClaudeLine(claudeLine({ message: { id: 'x', model: '<synthetic>', usage: {} } })), null);
+});
+
+test('parseReadingLine accepts wrapper lines only', () => {
+  assert.deepEqual(parseReadingLine('{"ts":5,"window":"5h","pct":12.5,"resetsAt":99}'), { ts: 5, window: '5h', pct: 12.5, resetsAt: 99 });
+  assert.equal(parseReadingLine('{"ts":5,"window":"1d","pct":1}'), null);
+});
+
+const codex = (type, payload, timestamp = '2026-10-12T18:49:30.879Z') => JSON.stringify({ timestamp, type, payload });
+const tokenCount = (total, rl = {}) =>
+  codex('event_msg', {
+    type: 'token_count',
+    info: { total_token_usage: total },
+    rate_limits: {
+      limit_id: 'codex',
+      primary: { used_percent: 3, window_minutes: 300, resets_at: 1000 },
+      secondary: { used_percent: 1, window_minutes: 10080, resets_at: 2000 },
+      ...rl,
+    },
+  });
+
+test('parseCodexLine tracks model and turns totals into deltas', () => {
+  const ctx = {};
+  assert.equal(parseCodexLine(codex('turn_context', { model: 'gpt-6.1-sol' }), ctx), null);
+  assert.equal(ctx.model, 'gpt-6.1-sol');
+  const first = parseCodexLine(tokenCount({ input_tokens: 100, cached_input_tokens: 40, output_tokens: 10 }), ctx);
+  assert.deepEqual(first.event, { ts: Date.parse('2026-10-12T18:49:30.879Z'), model: 'gpt-6.1-sol', input: 60, output: 10, cacheWrite: 0, cacheRead: 40 });
+  assert.deepEqual(first.readings, [
+    { ts: first.event.ts, window: '5h', pct: 3, resetsAt: 1000 },
+    { ts: first.event.ts, window: '7d', pct: 1, resetsAt: 2000 },
+  ]);
+  const second = parseCodexLine(tokenCount({ input_tokens: 150, cached_input_tokens: 80, output_tokens: 15 }), ctx);
+  assert.deepEqual([second.event.input, second.event.cacheRead, second.event.output], [10, 40, 5]);
+  const same = parseCodexLine(tokenCount({ input_tokens: 150, cached_input_tokens: 80, output_tokens: 15 }), ctx);
+  assert.equal(same.event, null);
+});
+
+test('parseCodexLine skips readings from other limit ids', () => {
+  const r = parseCodexLine(tokenCount({ input_tokens: 1, output_tokens: 1 }, { limit_id: 'other' }), {});
+  assert.deepEqual(r.readings, []);
+});
