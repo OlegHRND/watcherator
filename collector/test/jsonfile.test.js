@@ -36,3 +36,9 @@ test('jsonl append, read (skipping broken lines), rewrite', () => {
   assert.deepEqual(readJsonl(f), [{ n: 3 }]);
   assert.deepEqual(readJsonl(path.join(tmp(), 'missing.jsonl')), []);
 });
+
+test('writeJson can write compact JSON', () => {
+  const f = path.join(tmp(), 'a.json');
+  writeJson(f, { a: [1, 2] }, { pretty: false });
+  assert.equal(fs.readFileSync(f, 'utf8'), '{"a":[1,2]}\n');
+});

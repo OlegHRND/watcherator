@@ -12,12 +12,19 @@ import { flush } from './sender.js';
 
 const LOCK_MAX_AGE_MS = 10 * 60 * 1000;
 
-function ingestClaude(p, state, data, now) {
+function ingestClaude(p, state, data, now, seen) {
+  const incoming = [];
   for (const file of listJsonl(path.join(p.claudeDir, 'projects'), { since: now - KEEP_MS })) {
+    seen.add(file);
     const { lines, offset } = readNewLines(file, state.files[file]?.offset ?? 0);
     state.files[file] = { offset };
-    data.events = mergeEvents(data.events, lines.map(parseClaudeLine).filter(Boolean));
+    for (const line of lines) {
+      const e = parseClaudeLine(line);
+      if (e) incoming.push(e);
+    }
   }
+  data.events = mergeEvents(data.events, incoming);
+  seen.add(p.claudePct);
   const { lines, offset } = readNewLines(p.claudePct, state.files[p.claudePct]?.offset ?? 0);
   state.files[p.claudePct] = { offset };
   for (const line of lines) {
@@ -26,8 +33,9 @@ function ingestClaude(p, state, data, now) {
   }
 }
 
-function ingestCodex(p, state, data, now) {
+function ingestCodex(p, state, data, now, seen) {
   for (const file of listJsonl(path.join(p.codexDir, 'sessions'), { since: now - KEEP_MS })) {
+    seen.add(file);
     const entry = state.files[file] ?? { offset: 0, ctx: {} };
     const { lines, offset } = readNewLines(file, entry.offset);
     for (const line of lines) {
@@ -44,6 +52,33 @@ function ingestCodex(p, state, data, now) {
       }
     }
     state.files[file] = { offset, ctx: entry.ctx };
+  }
+}
+
+// Atomic create; a lock older than LOCK_MAX_AGE_MS is a crashed run and is replaced once.
+function acquireLock(p) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(p.lock, String(process.pid), { flag: 'wx' });
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      try {
+        if (Date.now() - fs.statSync(p.lock).mtimeMs < LOCK_MAX_AGE_MS) return false;
+        fs.rmSync(p.lock, { force: true });
+      } catch {
+        // vanished meanwhile: try again
+      }
+    }
+  }
+  return false;
+}
+
+function releaseLock(p) {
+  try {
+    if (fs.readFileSync(p.lock, 'utf8') === String(process.pid)) fs.rmSync(p.lock, { force: true });
+  } catch {
+    // already gone
   }
 }
 
@@ -69,20 +104,16 @@ function toPayload(config, tool, planKey, window, s) {
 export async function tick({ p, now = Date.now(), fetchImpl = fetch }) {
   const config = readJson(p.config, null);
   if (!config) throw new Error('Watcherator is not installed. Run: npx watcherator install');
-  try {
-    if (Date.now() - fs.statSync(p.lock).mtimeMs < LOCK_MAX_AGE_MS) return { skipped: true, queued: 0, sent: 0 };
-  } catch {
-    // no lock
-  }
   fs.mkdirSync(p.root, { recursive: true });
-  fs.writeFileSync(p.lock, String(process.pid));
+  if (!acquireLock(p)) return { skipped: true, queued: 0, sent: 0 };
   try {
     const state = readJson(p.state, null) ?? { files: {}, lastEnded: {}, data: {} };
     const queued = [];
+    const seen = new Set();
     for (const { tool, planKey } of detectTools(p)) {
       const data = (state.data[tool] ??= { events: [], readings: [] });
-      if (tool === 'claude') ingestClaude(p, state, data, now);
-      else ingestCodex(p, state, data, now);
+      if (tool === 'claude') ingestClaude(p, state, data, now, seen);
+      else ingestCodex(p, state, data, now, seen);
       data.events = prune(data.events, now);
       data.readings = prune(data.readings, now);
       for (const window of ['5h', '7d']) {
@@ -95,12 +126,14 @@ export async function tick({ p, now = Date.now(), fetchImpl = fetch }) {
         if (fresh.length) state.lastEnded[key] = fresh.at(-1).endedAt;
       }
     }
+    for (const file of Object.keys(state.files)) if (!seen.has(file)) delete state.files[file];
     for (const sample of queued) appendJsonl(p.queue, sample);
-    writeJson(p.state, state);
+    state.lastTickAt = now;
+    writeJson(p.state, state, { pretty: false });
     const endpoint = process.env.WATCHERATOR_ENDPOINT || config.endpoint;
     const result = await flush({ p, endpoint, fetchImpl, log: (m) => logLine(p, m) });
     return { queued: queued.length, ...result };
   } finally {
-    fs.rmSync(p.lock, { force: true });
+    releaseLock(p);
   }
 }

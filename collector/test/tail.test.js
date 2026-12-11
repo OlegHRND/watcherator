@@ -37,3 +37,24 @@ test('listJsonl walks sub-folders and skips old files', () => {
   assert.deepEqual(found, ['new.jsonl']);
   assert.deepEqual(listJsonl(path.join(d, 'missing')), []);
 });
+
+test('reads at most maxBytes per call and continues on the next one', () => {
+  const f = path.join(tmp(), 'big.jsonl');
+  fs.writeFileSync(f, 'aaaa\nbbbb\ncccc\n');
+  let r = readNewLines(f, 0, 12);
+  assert.deepEqual(r.lines, ['aaaa', 'bbbb']);
+  r = readNewLines(f, r.offset, 12);
+  assert.deepEqual(r.lines, ['cccc']);
+});
+
+test('a line longer than the chunk is skipped, not stuck on', () => {
+  const f = path.join(tmp(), 'long.jsonl');
+  fs.writeFileSync(f, 'x'.repeat(30) + '\nok\n');
+  let r = readNewLines(f, 0, 10);
+  assert.deepEqual(r, { lines: [], offset: 10 });
+  r = readNewLines(f, 10, 10);
+  assert.deepEqual(r.lines.length, 0);
+  r = readNewLines(f, r.offset, 10);
+  r = readNewLines(f, r.offset, 10);
+  assert.ok(r.offset >= 34 || r.lines.includes('ok'));
+});

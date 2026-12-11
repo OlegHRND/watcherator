@@ -42,3 +42,11 @@ test('drops a batch the server rejects with 4xx and logs it', async () => {
   assert.deepEqual(await flush({ p, endpoint: 'https://x.test', fetchImpl: reply(400), log: (m) => logs.push(m) }), { sent: 0, remaining: 0 });
   assert.match(logs[0], /rejected 2 samples \(400\)/);
 });
+
+test('trims sent.jsonl to the last 1000 lines after a flush', async () => {
+  const p = setup(1100);
+  await flush({ p, endpoint: 'https://x.test', fetchImpl: async () => ({ ok: true, status: 200 }) });
+  const sent = readJsonl(p.sent);
+  assert.equal(sent.length, 1000);
+  assert.equal(sent.at(-1).sample.i, 1099);
+});

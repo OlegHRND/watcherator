@@ -90,3 +90,46 @@ test('codex readings from interleaved sessions are judged in time order', async 
   assert.ok(s, 'the 3 -> 4 sample exists');
   assert.equal(s.ended_at, t(10));
 });
+
+test('a fresh lock makes tick skip and stays untouched; a stale lock is replaced', async () => {
+  const now = Date.now();
+  const p = fakeHome(now);
+  fs.writeFileSync(p.lock, '99999');
+  assert.deepEqual(await tick({ p, now, fetchImpl: async () => ({ ok: true, status: 200 }) }), { skipped: true, queued: 0, sent: 0 });
+  assert.equal(fs.readFileSync(p.lock, 'utf8'), '99999');
+  const old = new Date(Date.now() - 11 * 60000);
+  fs.utimesSync(p.lock, old, old);
+  const r = await tick({ p, now, fetchImpl: async () => ({ ok: true, status: 200 }) });
+  assert.equal(r.skipped, undefined);
+  assert.ok(!fs.existsSync(p.lock));
+});
+
+test('tick forgets files that are gone, keeps the Claude percentage file, stores compact state and lastTickAt', async () => {
+  const now = Date.now();
+  const p = fakeHome(now);
+  const f = (await import('../src/jsonfile.js')).readJson;
+  const fetchImpl = async () => ({ ok: true, status: 200 });
+  await tick({ p, now, fetchImpl });
+  let state = f(p.state, null);
+  assert.equal(state.lastTickAt, now);
+  assert.ok(!fs.readFileSync(p.state, 'utf8').includes('\n  '));
+  assert.ok(state.files[p.claudePct]);
+  const session = Object.keys(state.files).find((k) => k.endsWith('s.jsonl'));
+  assert.ok(session);
+  fs.rmSync(session);
+  await tick({ p, now: now + 1000, fetchImpl });
+  state = f(p.state, null);
+  assert.ok(!state.files[session]);
+  assert.ok(state.files[p.claudePct]);
+});
+
+test('the same Claude message id in two files is counted once', async () => {
+  const now = Date.now();
+  const p = fakeHome(now);
+  const dir = path.join(p.claudeDir, 'projects', 'proj');
+  fs.copyFileSync(path.join(dir, 's.jsonl'), path.join(dir, 's2.jsonl'));
+  const posted = [];
+  await tick({ p, now, fetchImpl: async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; } });
+  const claude = posted.find((s) => s.tool === 'claude');
+  assert.equal(claude.tokens['claude-opus-5-5'].output, 3500);
+});

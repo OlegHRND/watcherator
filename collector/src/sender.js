@@ -1,6 +1,7 @@
 import { readJsonl, writeJsonl, appendJsonl } from './jsonfile.js';
 
 const BATCH = 50;
+const SENT_KEEP = 1000;
 
 export async function flush({ p, endpoint, fetchImpl = fetch, log = () => {} }) {
   const queue = readJsonl(p.queue);
@@ -33,5 +34,9 @@ export async function flush({ p, endpoint, fetchImpl = fetch, log = () => {} }) 
     log(`server rejected ${batch.length} samples (${res.status}): ${text}`);
   }
   writeJsonl(p.queue, queue.slice(i));
+  if (sent) {
+    const all = readJsonl(p.sent);
+    if (all.length > SENT_KEEP) writeJsonl(p.sent, all.slice(-SENT_KEEP));
+  }
   return { sent, remaining: queue.length - Math.min(i, queue.length) };
 }
