@@ -64,3 +64,10 @@ test('show says whether VS Code capture is on and when the last VS Code reading 
   assert.ok(lines.includes('VS Code capture: on'));
   assert.ok(lines.includes('Last VS Code reading: 3 minutes ago'));
 });
+
+test('show says when VS Code capture was turned off automatically', () => {
+  const p = setup({ lastTickAt: 1000 });
+  writeJson(p.config, { installId: 'id-1', endpoint: 'https://x.test', vscodeAutoOff: { at: 1000 } });
+  const lines = run(p, 1000);
+  assert.ok(lines.includes('VS Code capture: off (turned off automatically: the launcher could not run on this PC (maybe blocked by security software))'), lines.join('\n'));
+});

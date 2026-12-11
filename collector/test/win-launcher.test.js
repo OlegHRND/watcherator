@@ -261,7 +261,7 @@ test('install builds a real launcher; its readings reach tick', { skip }, async 
   writeJson(path.join(p.claudeDir, '.credentials.json'), { claudeAiOauth: { subscriptionType: 'pro' } });
   fs.mkdirSync(path.dirname(p.vscodeSettings), { recursive: true });
   fs.mkdirSync(path.join(p.vscodeExtDir, 'anthropic.claude-code-2.1.341-win32-x64'), { recursive: true });
-  const r = install({ p, platform: 'win32', run: () => {}, endpoint: 'https://x.test' });
+  const r = install({ p, platform: 'win32', run: () => {}, endpoint: 'https://x.test', enableVsCode: true });
   assert.match(r.vscode, /readings on/);
   const child = fakeChild(fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')));
   const out = spawnSync(p.wrapperExe, [process.execPath, child], { input: 'hello stdin' });

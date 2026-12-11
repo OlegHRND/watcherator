@@ -10,6 +10,15 @@ import { cscPath, compileLauncher, sourceHash, LAUNCHER_SOURCE } from './launche
 
 export const ON = 'VS Code: Claude limit readings on (takes effect in new Claude chats)';
 const skipped = (why) => `VS Code: skipped (${why})`;
+// Shown before turning capture on (install --vscode) and in the help.
+export const DISCLOSURE = `Turning this on changes how the Claude extension behaves while it is on:
+- new chats start in 'default' permission mode (your configured default mode is ignored)
+- Claude can't read your VS Code terminal output
+- you can't delete old chat sessions
+- closing VS Code ends chats abruptly
+These are the extension's own rules for any process wrapper. Turn it off any time with: npx watcherator vscode off`;
+export const HINT = "Claude in VS Code: run 'npx watcherator install --vscode' to also measure it (see the side effects first)";
+export const NOT_FOUND = skipped('VS Code with the Claude extension was not found');
 export const CANNOT_RUN = 'the launcher could not run on this PC (maybe blocked by security software)';
 const isLocked = (e) => ['EBUSY', 'EPERM', 'EACCES'].includes(e?.code);
 

@@ -1,7 +1,7 @@
 import { readJson, readJsonl } from './jsonfile.js';
 import { detectTools } from './detect.js';
 import { describeTools } from './supported.js';
-import { vscodeStatus } from './vscode-setup.js';
+import { vscodeStatus, CANNOT_RUN } from './vscode-setup.js';
 
 const STALE_MIN = 30;
 
@@ -21,7 +21,7 @@ export function show({ p, out = console.log, now = Date.now() }) {
     out('Warning: the background task has never run. Try: npx watcherator install');
   }
   const vs = vscodeStatus(p, config);
-  out(`VS Code capture: ${vs.on ? 'on' : 'off'}`);
+  out(`VS Code capture: ${vs.on ? 'on' : config.vscodeAutoOff ? `off (turned off automatically: ${CANNOT_RUN})` : 'off'}`);
   if (vs.on || vs.lastTs != null) {
     out(`Last VS Code reading: ${vs.lastTs == null ? 'never' : `${Math.max(0, Math.floor((now - vs.lastTs) / 60000))} minutes ago`}`);
   }

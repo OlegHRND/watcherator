@@ -7,7 +7,7 @@ import { DEFAULT_ENDPOINT } from './constants.js';
 import { readJson, writeJson } from './jsonfile.js';
 import { detectTools } from './detect.js';
 import { scheduleActions, unscheduleActions, applyActions } from './schedule.js';
-import { setupVsCode, teardownVsCode, cleanOldLaunchers } from './vscode-setup.js';
+import { setupVsCode, teardownVsCode, cleanOldLaunchers, vscodePresent, HINT, NOT_FOUND } from './vscode-setup.js';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const isOurs = (statusLine) => typeof statusLine?.command === 'string' && statusLine.command.includes('watcherator');
@@ -69,7 +69,9 @@ export function pickNode(platform, findNode = defaultFindNode) {
   return process.execPath;
 }
 
-export function install({ p, platform = process.platform, run, endpoint = process.env.WATCHERATOR_ENDPOINT || DEFAULT_ENDPOINT, now = Date.now(), pkgRoot = PKG_ROOT, findNode, vscode: vscodeOpts = {} }) {
+// enableVsCode: turn on Claude in VS Code capture (install --vscode, after the user accepted its side effects).
+// A plain install keeps it on when it already is (an update), and otherwise only prints a hint.
+export function install({ p, platform = process.platform, run, endpoint = process.env.WATCHERATOR_ENDPOINT || DEFAULT_ENDPOINT, now = Date.now(), pkgRoot = PKG_ROOT, findNode, enableVsCode = false, vscode: vscodeOpts = {} }) {
   const tools = detectTools(p, { platform });
   if (!tools.length) throw new Error('No supported AI tools found. Watcherator works with Claude Code and Codex.');
   fs.mkdirSync(p.root, { recursive: true });
@@ -88,15 +90,28 @@ export function install({ p, platform = process.platform, run, endpoint = proces
   cleanOldLaunchers(p);
   // Claude in VS Code; a failure here never blocks the rest of the install
   let vscode = null;
-  if (tools.some((t) => t.tool === 'claude')) {
+  const claude = tools.some((t) => t.tool === 'claude');
+  if (claude && (enableVsCode || config.vscodeWrapper)) {
     try {
-      vscode = setupVsCode({ p, platform, config, node, ...vscodeOpts });
+      vscode = setupVsCode({ p, platform, config, node, ...vscodeOpts }) ?? (enableVsCode ? NOT_FOUND : null);
     } catch (e) {
       vscode = `VS Code: skipped (${e.message})`;
     }
+  } else if (claude && vscodePresent(p)) {
+    vscode = HINT;
+  } else if (enableVsCode) {
+    vscode = 'VS Code: skipped (Claude Code was not found)';
   }
   writeJson(p.config, config);
   return { config, tools, vscode };
+}
+
+// watcherator vscode off: restores the setting and removes the launcher. { ok, lines }
+export function vscodeOff({ p }) {
+  const config = readJson(p.config, null);
+  const r = teardownVsCode({ p, config: config ?? {} });
+  if (config && r.ok) writeJson(p.config, config);
+  return r;
 }
 
 export function uninstall({ p, platform = process.platform, run, keepData = false }) {
