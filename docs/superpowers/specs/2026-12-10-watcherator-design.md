@@ -80,9 +80,11 @@ Commands:
   (Windows Task Scheduler from an XML task that also runs on battery / macOS launchd / Linux systemd user unit).
 - `watcherator tick` — one pass, run by the background task every 5 minutes: read new log lines, update percentage readings,
   build samples, send queued samples.
+- `npx watcherator install --vscode` — the same, and also turns on Claude in VS Code capture (opt-in, see below).
+- `watcherator vscode off` — turns Claude in VS Code capture off again.
 - `watcherator show` — prints exactly what was sent and what is queued.
-- `watcherator uninstall` — restores the original status line command, removes the background task,
-  leaves `~/.watcherator` only if `--keep-data`.
+- `watcherator uninstall` — restores the original status line command, turns VS Code capture off, removes the
+  background task, leaves `~/.watcherator` only if `--keep-data`.
 
 Units:
 - **detect**: which tools exist and their plan keys.
@@ -91,29 +93,61 @@ Units:
   user's original status line command with the same stdin and prints its output. Any error → just run the
   original. Must add no noticeable delay (append-only write, no network).
 - **Claude in VS Code** (`claude-wrapper`, `vscode`, `vscode-setup`): the VS Code extension never runs the
-  status line, so `install` puts a launcher in its user setting `claudeCode.claudeProcessWrapper` (only when
-  VS Code's user settings folder and an `anthropic.claude-code-*` extension exist). The extension starts
-  `<launcher> <bundledClaudePath> <args...>` without a shell. The launcher runs Claude unchanged (or the
-  user's previous wrapper, kept in `~/.watcherator/claude-wrapper.next`, with the same arguments): stdin and
-  stderr are inherited, stdout bytes are forwarded as they arrive. Each stdout line holding
-  `"type":"rate_limit_event"` is also appended as `{"ts":<ms>,"event":<line>}` to
-  `~/.watcherator/claude-events.jsonl`, unless its `unifiedWindows` part equals the last one written; lines over
-  1 MiB are skipped; capture errors are ignored. `tick` reads that file incrementally: `unifiedWindows.five_hour`
-  / `seven_day` `utilization` (a fraction) × 100 become `5h` / `7d` readings, de-duplicated by level, with
-  another chat's stale lower level skipped. Once fully read and over 5 MiB the file is renamed to
-  `claude-events.old.jsonl`.
+  status line, so Watcherator can put a launcher in its user setting `claudeCode.claudeProcessWrapper`. This is
+  **opt-in**: a plain `install` never touches VS Code and only prints one hint line ("Claude in VS Code: run
+  'npx watcherator install --vscode' to also measure it (see the side effects first)") when VS Code's user
+  settings folder and an `anthropic.claude-code-*` extension exist. `install --vscode` first prints the side
+  effects and needs a typed "yes" (interactive terminal) or `--yes`. The side effects are the extension's own
+  rules for any process wrapper, not ours:
+  - new chats start in 'default' permission mode (the configured default mode is ignored);
+  - Claude can't read the VS Code terminal output;
+  - old chat sessions can't be deleted;
+  - closing VS Code ends chats abruptly.
+
+  `watcherator vscode off` (also run by `uninstall`) turns it off. A plain reinstall (update) keeps capture on
+  when it already is. The help text (`watcherator` with no command) carries the same side-effects text.
+
+  The extension starts `<launcher> <bundledClaudePath> <args...>` without a shell. The launcher runs Claude
+  unchanged (or the user's previous wrapper, kept in `~/.watcherator/claude-wrapper.next`, with the same
+  arguments): stdin and stderr are inherited, stdout bytes are forwarded as they arrive. Each stdout line
+  holding `"type":"rate_limit_event"` is also appended as `{"ts":<ms>,"event":<line>}` to
+  `~/.watcherator/claude-events.jsonl` (append-only writes, so launchers of parallel chats never overwrite each
+  other), unless its `unifiedWindows` part equals the last one written; lines over 1 MiB are skipped; capture
+  errors are ignored. `tick` reads that file incrementally: `unifiedWindows.five_hour` / `seven_day`
+  `utilization` (a fraction) × 100 become `5h` / `7d` readings, de-duplicated by level, with another chat's
+  stale lower level skipped. Once fully read and over 5 MiB the file is renamed to `claude-events.old.jsonl`.
+  - No loops: the launcher ignores a `claude-wrapper.next` that names the launcher itself, sets
+    `WATCHERATOR_WRAPPED=1` for its child and skips `claude-wrapper.next` when that variable is already set.
+    Setup never records our own launcher as the previous wrapper; when `config.json` is lost it takes the
+    previous wrapper back from `claude-wrapper.next`.
+  - Smoke test: before writing the setting, setup runs `<launcher> <node> -e "process.stdout.write('ok')"` (10 s
+    timeout, from a temp folder, through `claude-wrapper.next`, so a previous wrapper is checked too). Only an
+    output of exactly `ok` with exit code 0 lets it write the setting; otherwise it is skipped with "the launcher
+    could not run on this PC (maybe blocked by security software)".
+  - Auto-off: every `tick` repeats the smoke test while capture is on (security software may quarantine the
+    launcher later). If it fails twice, the original setting is restored (as in `vscode off`), a line goes to
+    `watcherator.log`, and capture is marked off in config; `show` then says it was turned off automatically.
   - Windows: a small C# program (`src/win/claude-wrapper.cs`) compiled at install with the .NET Framework 4
     `csc.exe` that ships with Windows into `~/.watcherator/claude-wrapper.exe` (the extension needs a real
-    exe). It puts itself in a Job Object with kill-on-close before starting Claude, so ending the launcher
-    ends Claude and its children. If csc is missing the feature is skipped. A launcher locked by running chats
-    is kept (a new version waits for a VS Code restart).
-  - macOS/Linux: an executable script `~/.watcherator/claude-wrapper` (`#!<node>`) running
-    `src/claude-wrapper.js`; it forwards SIGTERM/SIGINT/SIGHUP and exits like Claude.
-  - The setting is edited at text level, keeping comments and formatting; a first-time backup
+    exe). After starting Claude it puts only Claude in a Job Object with kill-on-close and silent breakaway:
+    if the launcher dies, Claude dies with it, but what Claude starts (apps, dev servers via `start`) is not in
+    the job and lives on, as without the launcher. If csc is missing the feature is skipped. A launcher still
+    used by running chats is renamed aside to `claude-wrapper.old-<ms>.exe` (Windows allows renaming a running
+    exe) and the new one moved in; leftovers are deleted by later installs and ticks.
+  - macOS/Linux: an executable `#!/bin/sh` script `~/.watcherator/claude-wrapper` (no versioned node in the
+    shebang). It tries the node recorded at install, then `command -v node`, then `/opt/homebrew/bin/node`,
+    `/usr/local/bin/node`, `/usr/bin/node`, and runs `src/claude-wrapper.js`, which forwards
+    SIGTERM/SIGINT/SIGHUP and exits like Claude. Without node, or without `~/.watcherator/app` (mid-reinstall,
+    deleted), it runs Claude directly with all arguments: no capture, but Claude never breaks.
+  - The setting is edited at text level, keeping comments and formatting, and written atomically (temp file in
+    the same folder, then rename; a symlinked settings.json keeps its link); a first-time backup
     `settings.json.watcherator-backup` is kept; a file that cannot be parsed is left alone and the feature is
-    skipped. `uninstall` restores the previous value (or removes the entry) and deletes the launcher files.
-    `show` prints whether capture is on and when the last VS Code reading arrived. A failure here never
-    blocks the rest of `install`.
+    skipped. Turning off restores the previous value (or removes the entry) and deletes the launcher files; it
+    also recognises our launcher by path when `config.json` is gone (previous value from `claude-wrapper.next`,
+    else the entry is removed). If settings.json cannot be read at that moment, the launcher files and
+    `~/.watcherator` are kept and the user is told to remove the line `"claudeCode.claudeProcessWrapper"` from
+    settings.json by hand and run the command again. `show` prints whether capture is on and when the last
+    VS Code reading arrived. A failure here never blocks the rest of `install`.
 - **readers**: `claude-reader`, `codex-reader`. Incremental (remember file offsets), turn log lines into
   `{ts, model, input, output, cache_write, cache_read}` events and `{ts, window, pct, resets_at}` readings.
   Unknown line shapes are skipped with a warning count.
