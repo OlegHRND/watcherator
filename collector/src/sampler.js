@@ -1,5 +1,5 @@
 import { MIN_OUTPUT_TOKENS } from './constants.js';
-import { levelOf, sameWindow } from './store.js';
+import { levelOf, sameWindow, isStaleDrop } from './store.js';
 
 // readings: one tool, one window. Returns crossings in time order.
 export function findCrossings(readings) {
@@ -10,8 +10,9 @@ export function findCrossings(readings) {
     const cur = sorted[i];
     const prevLevel = levelOf(prev.pct);
     const level = levelOf(cur.pct);
-    // a stale lower level (another session's old value) is not a real drop: ignore it entirely
-    if (sameWindow(prev.resetsAt, cur.resetsAt) && level < prevLevel) continue;
+    // a stale lower level (another session's old value) is not a real drop: ignore it entirely.
+    // With an unknown reset time a lower level falls through to a break below.
+    if (isStaleDrop(prevLevel, prev.resetsAt, level, cur.resetsAt)) continue;
     if (!sameWindow(prev.resetsAt, cur.resetsAt)) out.push({ ts: cur.ts, level, clean: false });
     else if (level === prevLevel + 1) out.push({ ts: cur.ts, level, clean: true });
     else if (level !== prevLevel) out.push({ ts: cur.ts, level, clean: false });

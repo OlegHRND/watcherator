@@ -31,6 +31,12 @@ export function sameWindow(a, b) {
   return Math.abs((a ?? 0) - (b ?? 0)) <= RESET_TOLERANCE_S;
 }
 
+// A lower level in the same window is another session's stale value only when both resets are known.
+// With an unknown reset it may be a real reset, so the caller treats it as a break instead.
+export function isStaleDrop(prevLevel, prevResetsAt, level, resetsAt) {
+  return prevResetsAt != null && resetsAt != null && sameWindow(prevResetsAt, resetsAt) && level < prevLevel;
+}
+
 export function levelChanged(prev, level, resetsAt) {
   return !prev || prev.level !== level || !sameWindow(prev.resetsAt, resetsAt);
 }

@@ -3,6 +3,13 @@ const KEYS = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens',
 
 const pick = (u) => Object.fromEntries(KEYS.map((k) => [k, Number(u?.[k]) || 0]));
 
+// Unix seconds of the window reset: resets_at, else the line's time plus resets_in_seconds, else null.
+function resetsAtOf(r, ts) {
+  if (typeof r.resets_at === 'number') return r.resets_at;
+  if (typeof r.resets_in_seconds === 'number') return Math.round(ts / 1000) + r.resets_in_seconds;
+  return null;
+}
+
 // ctx is per log file and persisted between runs: { model, total }
 export function parseCodexLine(line, ctx) {
   let o;
@@ -49,7 +56,7 @@ export function parseCodexLine(line, ctx) {
       const r = rl[key];
       const window = r && WINDOWS[r.window_minutes];
       if (window && typeof r.used_percent === 'number') {
-        result.readings.push({ ts, window, pct: r.used_percent, resetsAt: r.resets_at ?? null });
+        result.readings.push({ ts, window, pct: r.used_percent, resetsAt: resetsAtOf(r, ts) });
       }
     }
   }

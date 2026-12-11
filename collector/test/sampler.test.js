@@ -49,3 +49,11 @@ test('a stale lower level in the same window is ignored completely', () => {
   const s = buildSamples({ readings: [R(0, 4), R(10, 5), R(15, 4), R(20, 5), R(30, 6)], events: [E(25, 5000)] });
   assert.deepEqual(s.map((x) => [x.pctFrom, x.pctTo, x.startedAt, x.endedAt]), [[5, 6, 10, 30]]);
 });
+
+test('with an unknown resetsAt a lower level is a break, not ignored', () => {
+  const s = buildSamples({ readings: [R(0, 4, null), R(10, 5, null), R(15, 1, null), R(20, 2, null), R(30, 3, null)], events: [E(12, 5000), E(25, 5000)] });
+  assert.deepEqual(s.map((x) => [x.pctFrom, x.pctTo, x.startedAt, x.endedAt]), [[2, 3, 20, 30]]);
+  // one side unknown: also a break
+  const t = buildSamples({ readings: [R(0, 4), R(10, 5), R(15, 4, null), R(20, 5), R(30, 6)], events: [E(25, 5000)] });
+  assert.deepEqual(t, []);
+});

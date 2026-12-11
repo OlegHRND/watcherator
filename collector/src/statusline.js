@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { readJson, writeJson, appendJsonl } from './jsonfile.js';
-import { levelOf, levelChanged, sameWindow } from './store.js';
+import { levelOf, levelChanged, isStaleDrop } from './store.js';
 
 const WINDOWS = [
   ['five_hour', '5h'],
@@ -24,8 +24,8 @@ export function recordReadings(p, input, now) {
     const level = levelOf(x.used_percentage);
     const resetsAt = x.resets_at ?? null;
     if (!levelChanged(last[window], level, resetsAt)) continue;
-    // another session's stale lower value: a real drop only happens on a reset
-    if (last[window] && sameWindow(last[window].resetsAt, resetsAt) && level < last[window].level) continue;
+    // another session's stale lower value: a real drop only happens on a reset (unknown resets count as one)
+    if (last[window] && isStaleDrop(last[window].level, last[window].resetsAt, level, resetsAt)) continue;
     appendJsonl(p.claudePct, { ts: now, window, pct: x.used_percentage, resetsAt });
     last[window] = { level, resetsAt };
     written++;

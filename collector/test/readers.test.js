@@ -66,3 +66,16 @@ test('parseCodexLine skips readings from other limit ids', () => {
   const r = parseCodexLine(tokenCount({ input_tokens: 1, output_tokens: 1 }, { limit_id: 'other' }), {});
   assert.deepEqual(r.readings, []);
 });
+
+test('parseCodexLine computes resetsAt from resets_in_seconds when resets_at is missing', () => {
+  const line = JSON.stringify({
+    timestamp: '2026-12-10T17:30:07.600Z', type: 'event_msg',
+    payload: { type: 'token_count', rate_limits: { primary: { used_percent: 3, window_minutes: 300, resets_in_seconds: 1200 }, secondary: { used_percent: 1, window_minutes: 10080 } } },
+  });
+  const r = parseCodexLine(line, {});
+  const ts = Date.parse('2026-12-10T17:30:07.600Z');
+  assert.deepEqual(r.readings, [
+    { ts, window: '5h', pct: 3, resetsAt: Math.round(ts / 1000) + 1200 },
+    { ts, window: '7d', pct: 1, resetsAt: null },
+  ]);
+});

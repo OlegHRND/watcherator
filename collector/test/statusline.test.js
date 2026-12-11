@@ -56,3 +56,10 @@ test('runOriginal on Windows falls back to the shell only when bash is missing',
   assert.equal(runOriginal('cmd', 'x', 'win32', spawn({ code: 'ENOENT' })), 'via shell');
   assert.equal(calls.length, 2);
 });
+
+test('a lower level with an unknown resets_at is written (it may be a reset)', () => {
+  const p = paths({ WATCHERATOR_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')) });
+  const noReset = (pct) => JSON.stringify({ rate_limits: { five_hour: { used_percentage: pct } } });
+  assert.equal(recordReadings(p, noReset(5), 100), 1);
+  assert.equal(recordReadings(p, noReset(1), 200), 1);
+});
