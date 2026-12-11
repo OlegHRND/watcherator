@@ -42,7 +42,15 @@ moves from N to N+1.
 From the credential files the collector reads only the plan fields above. It never reads, stores or sends
 access tokens.
 
-Plan key reported = tool + plan label + limit tier where present (e.g. `claude/max_5x`, `codex/team`).
+Plan key reported:
+- Claude: a Max limit tier becomes `claude/max_Nx` (from `rateLimitTier`, e.g. `default_claude_max_5x` →
+  `claude/max_5x`); every other tier uses the subscription type (e.g. `claude/pro`, `claude/team`). A Team seat
+  with a Max tier therefore reports `claude/max_Nx` and is pooled with that tier.
+- Codex: `codex/` + `chatgpt_plan_type` (e.g. `codex/plus`, `codex/team`).
+
+Only plan keys on the server's allowlist are collected; the collector carries a copy of the list
+(`collector/src/supported.js`). Other plans are skipped, and `install` / `show` print
+"Not supported yet: codex/go (your numbers are not sent)".
 
 ### Sample rules
 
@@ -69,7 +77,7 @@ docs/        method page source + this spec
 Commands:
 - `npx watcherator install` — detects tools, reads plan labels, creates a random install ID
   (`~/.watcherator/config.json`), wraps the Claude status line, registers a background task every 5 minutes
-  (Windows Task Scheduler / macOS launchd / Linux systemd user unit).
+  (Windows Task Scheduler from an XML task that also runs on battery / macOS launchd / Linux systemd user unit).
 - `watcherator tick` — one pass, run by the background task every 5 minutes: read new log lines, update percentage readings,
   build samples, send queued samples.
 - `watcherator show` — prints exactly what was sent and what is queued.
@@ -94,19 +102,35 @@ Payload sent per sample (nothing else):
 { install_id, collector_version, tool, plan_key, window, pct_from, pct_to,
   started_at, ended_at, tokens: { model: { input, output, cache_write, cache_read } } }
 ```
+Events whose model name does not fit the tool's model pattern (same patterns as the server) are dropped
+before samples are built: unknown model names never leave the PC and their tokens do not count.
 Never sent: prompts, file or project names, emails, credentials, IP-derived data beyond what HTTP carries.
+The server stores a salted hash of the sender's network (the IPv4 address, or the IPv6 /64 prefix), used only
+for rate limits and for requiring several different networks before a card or alert appears; the raw IP is
+never stored. The About page says this, and that the collector version is sent.
 
 ### Server (Cloudflare Worker + D1, free tier)
 
-- `POST /api/samples` (batches of 1–50 from one install): schema validation and sanity bounds; caps of 300
-  samples/day per install ID and 2,000/day per IP; stores the row with a salted hash of the IP, never the raw IP.
-- Hourly cron: aggregate per `(tool, plan_key, window, model, day)`. Each install first contributes its own
-  daily median, then the day's value is the median across installs, with the install count.
+- `POST /api/samples` (batches of 1–50 from one install): strict validation with allowlists for tools, plan
+  keys and model names (per tool). Samples are judged one by one: valid ones are stored and the reply is
+  `200 { ok, accepted, rejected: [{ index, error }] }`. 400 only for a malformed body (not JSON, no samples
+  array, more than 50, mixed install IDs) or when every sample is invalid. Rate limits (300 samples/day per
+  install, 1,000/day per network, 20 installs per network per 7 days) count accepted samples only.
+- Storage is incremental so the cron never scans all samples: each POST inserts the samples (with the
+  dominant model's numbers precomputed) and upserts `install_daily`, one row per install, series and UTC day
+  holding that install's own daily medians. Every day whose `install_daily` rows changed is marked in
+  `dirty_days`.
+- Hourly cron: rebuilds `daily` (median across installs per `(tool, plan_key, window, model, day)`) for
+  yesterday, today and every dirty day, then clears the dirty days it handled, so late samples (up to 9 days
+  old) reach the page. A day is published only with at least 3 installs from at least 2 distinct networks.
+  The cron then refreshes alerts, writes the public summary into a one-row `snapshot` table (page views read
+  only that row), and prunes rate-limit bookkeeping and samples older than 90 days. D1 batches are kept at
+  ≤ 50 statements.
 - Weight score per sample, used for the trend chart and alerts: `output + 0.2·input + 0.25·cache_write +
   0.02·cache_read` (API price ratios). Only samples where one model has ≥ 90% of the weight are used, so a
   series is tool + plan + window + model.
 - Change detection: compare the median of the last 3 days with the 14 days before. Alert when it moves
-  more than 15% and both periods have at least 5 distinct installs. Alerts are stored with their start date
+  more than 15% and both periods have at least 5 distinct installs on 5 distinct networks. Alerts are stored with their start date
   and cleared when the condition no longer holds for 3 days.
 - Public page (same Worker): cards per tool + plan + window, each with today's "1% ≈" breakdown, a 90-day
   chart and reporter count. A red banner across the top for each active alert, e.g. "Claude Max 5x: 5-hour
@@ -119,7 +143,9 @@ Never sent: prompts, file or project names, emails, credentials, IP-derived data
 - Log format changes → unknown lines skipped and counted; the collector keeps running.
 - The status line wrapper must never break or slow Claude Code: on any failure it falls back to the
   original command's output.
-- Server rejects bad payloads with 4xx; the sender drops a sample after a 4xx (logged) and retries on 5xx.
+- Server rejects bad samples one by one: a batch with some bad samples is still stored (200 with
+  `rejected`, which the sender logs in one line with the count and the first error). The sender drops a batch
+  after a 400 (logged) and retries on 429 and 5xx.
 
 ## Testing
 

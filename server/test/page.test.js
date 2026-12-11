@@ -60,3 +60,11 @@ test('unknown window or tool falls back to the raw name', () => {
   assert.match(alertText({ ...alert, tool: 'gemini' }), /^gemini /);
   assert.match(renderPage(buildSummary([d('2026-12-10', 90, { win: '1d', tool: 'gemini' })], [], NOW)), /gemini · Max 5x · 1d/);
 });
+
+test('about page explains the collector version and the salted network hash', () => {
+  const about = renderAbout();
+  assert.match(about, /collector version/);
+  assert.match(about, /salted hash/);
+  assert.match(about, /IPv6 \/64/);
+  assert.match(about, /raw IP address is never stored/);
+});

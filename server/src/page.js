@@ -88,7 +88,8 @@ export function renderAbout() {
 <p>The site first takes each install's own median for the day, then the median across installs, so one heavy or dishonest reporter cannot move the number. A day is shown only when at least 3 installs on at least 2 different networks reported it, and a model disappears from the page after 7 days without data.</p>
 <p>To compare over time, each sample gets one weight score: output tokens count fully, input 0.2×, cache writes 0.25×, cache reads 0.02× (API price ratios). A red banner appears when the last 3 days differ from the 14 days before by more than 15%, with at least 5 reporters on 5 different networks on each side.</p>
 <p><strong>Known bias:</strong> using the same subscription in a browser or phone while coding makes one percent look smaller than it is. The medians soften this, but they cannot remove it.</p>
-<p><strong>Privacy:</strong> only token counts, model names, plan name, limit window, times and a random install ID are sent. No prompts, files, project names, emails or keys. Run <code>npx watcherator show</code> to see exactly what was sent.</p>
+<p><strong>Privacy:</strong> only token counts, model names, plan name, limit window, times, the collector version and a random install ID are sent. No prompts, files, project names, emails or keys. Plans and model names the site does not know yet are never sent. Run <code>npx watcherator show</code> to see exactly what was sent.</p>
+<p>The server also stores a salted hash of the network a sample came from (the IPv4 address, or the IPv6 /64 prefix). It is used only for rate limits and to require several different networks before a card or an alert appears. The raw IP address is never stored.</p>
 <p><a href="/">← Back</a></p></main>`,
   );
 }
