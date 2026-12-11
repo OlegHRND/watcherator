@@ -46,9 +46,10 @@ Plan key reported = tool + plan label + limit tier where present (e.g. `claude/m
 
 ### Sample rules
 
-A sample is kept only when all of these hold:
-- the percentage rose by exactly 1 between two consecutive readings (jumps of 2+ are dropped);
-- the window did not reset between the two readings (same `resets_at`);
+A **crossing** is the first reading at whole level L after a reading at level L-1 in the same window.
+A sample is the tokens spent between two consecutive crossings (L to L+1). It is kept only when all of these hold:
+- both crossings were exact +1 steps (jumps of 2+ are dropped);
+- the window did not reset in between (same `resets_at`, ±300 s);
 - the local token total in the interval is above a minimum (default: 1,000 output tokens). Below that, the
   rise was most likely caused by usage the collector cannot see (web/mobile app) and the sample is dropped.
 
@@ -67,9 +68,9 @@ docs/        method page source + this spec
 
 Commands:
 - `npx watcherator install` — detects tools, reads plan labels, creates a random install ID
-  (`~/.watcherator/config.json`), wraps the Claude status line, registers a start-at-login background task
+  (`~/.watcherator/config.json`), wraps the Claude status line, registers a background task every 5 minutes
   (Windows Task Scheduler / macOS launchd / Linux systemd user unit).
-- `watcherator run` — the background loop (every 60 s): read new log lines, update percentage readings,
+- `watcherator tick` — one pass, run by the background task every 5 minutes: read new log lines, update percentage readings,
   build samples, send queued samples.
 - `watcherator show` — prints exactly what was sent and what is queued.
 - `watcherator uninstall` — restores the original status line command, removes the background task,
@@ -78,7 +79,7 @@ Commands:
 Units:
 - **detect**: which tools exist and their plan keys.
 - **claude-statusline**: wrapper command. Reads the status line JSON from stdin, appends
-  `{ts, five_hour_pct, seven_day_pct, resets_at}` to `~/.watcherator/claude-pct.jsonl`, then runs the
+  `{ts, window, pct, resetsAt}` to `~/.watcherator/claude-pct.jsonl` whenever the whole-number level changes, then runs the
   user's original status line command with the same stdin and prints its output. Any error → just run the
   original. Must add no noticeable delay (append-only write, no network).
 - **readers**: `claude-reader`, `codex-reader`. Incremental (remember file offsets), turn log lines into
@@ -97,10 +98,13 @@ Never sent: prompts, file or project names, emails, credentials, IP-derived data
 
 ### Server (Cloudflare Worker + D1, free tier)
 
-- `POST /api/sample`: schema validation and sanity bounds; rate limit per install ID (1/min, 300/day) and
-  per IP; stores the row with a salted hash of the IP, never the raw IP.
+- `POST /api/samples` (batches of 1–50 from one install): schema validation and sanity bounds; caps of 300
+  samples/day per install ID and 2,000/day per IP; stores the row with a salted hash of the IP, never the raw IP.
 - Hourly cron: aggregate per `(tool, plan_key, window, model, day)`. Each install first contributes its own
   daily median, then the day's value is the median across installs, with the install count.
+- Weight score per sample, used for the trend chart and alerts: `output + 0.2·input + 0.25·cache_write +
+  0.02·cache_read` (API price ratios). Only samples where one model has ≥ 90% of the weight are used, so a
+  series is tool + plan + window + model.
 - Change detection: compare the median of the last 3 days with the 14 days before. Alert when it moves
   more than 15% and both periods have at least 5 distinct installs. Alerts are stored with their start date
   and cleared when the condition no longer holds for 3 days.
