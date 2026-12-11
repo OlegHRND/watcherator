@@ -1,0 +1,12 @@
+name = "watcherator"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "watcherator"
+# Replaced with the real id in Task 21.
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[triggers]
+crons = ["0 * * * *"]
