@@ -6,7 +6,7 @@ compatibility_date = "2026-11-01"
 binding = "DB"
 database_name = "watcherator"
 # Replaced with the real id in Task 21.
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "7d1f2eb0-08ad-491e-8cee-2b3bffefa353"
 
 [triggers]
 crons = ["0 * * * *"]
