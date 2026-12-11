@@ -11,7 +11,7 @@ function home({ statusLine } = {}) {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
   const p = paths({ WATCHERATOR_USER_HOME: h });
   fs.mkdirSync(path.join(p.claudeDir, 'projects'), { recursive: true });
-  writeJson(path.join(p.claudeDir, '.credentials.json'), { claudeAiOauth: { rateLimitTier: 'default_claude_pro' } });
+  writeJson(path.join(p.claudeDir, '.credentials.json'), { claudeAiOauth: { subscriptionType: 'pro', rateLimitTier: 'default_claude_ai' } });
   writeJson(path.join(p.claudeDir, 'settings.json'), statusLine ? { theme: 'dark', statusLine } : { theme: 'dark' });
   return p;
 }
