@@ -1,0 +1,11 @@
+{
+  "name": "watcherator",
+  "version": "0.1.0",
+  "description": "Measures how many tokens 1% of your AI subscription limit buys and reports it anonymously to the community.",
+  "type": "module",
+  "bin": { "watcherator": "bin/watcherator.js" },
+  "files": ["bin", "src"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test" },
+  "license": "MIT"
+}
