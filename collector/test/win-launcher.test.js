@@ -80,10 +80,29 @@ test('launcher: a 2 MiB line passes through intact and capture keeps working', {
   assert.equal(got[0].event.uuid, 'z');
 });
 
-test('launcher: killing it ends Claude and Claude\'s own children', { skip }, async () => {
+const waitFor = async (cond, ms = 5000) => {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline && !cond()) await new Promise((r) => setTimeout(r, 100));
+  return cond();
+};
+const kill = (pid) => {
+  try {
+    process.kill(pid);
+  } catch {
+    // gone
+  }
+};
+const firstLine = (stream) => new Promise((res) => {
+  let buf = '';
+  stream.on('data', (d) => {
+    buf += d;
+    if (buf.includes('\n')) res(JSON.parse(buf.split('\n')[0]));
+  });
+});
+
+test('launcher: killing it ends Claude; Claude\'s own children live on as without the launcher', { skip }, async () => {
   const { dir, exe } = freshExe();
   const child = path.join(dir, 'tree.mjs');
-  // the grandchild is detached, so only the launcher's job can end it
   fs.writeFileSync(child, `
 import { spawn } from 'node:child_process';
 const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
@@ -91,20 +110,67 @@ process.stdout.write(JSON.stringify({ child: process.pid, grandchild: g.pid }) +
 setInterval(() => {}, 1000);
 `);
   const w = spawn(exe, [process.execPath, child], { stdio: ['ignore', 'pipe', 'inherit'] });
-  const pids = await new Promise((res) => {
-    let buf = '';
-    w.stdout.on('data', (d) => {
-      buf += d;
-      if (buf.includes('\n')) res(JSON.parse(buf.split('\n')[0]));
-    });
-  });
-  assert.ok(alive(pids.child) && alive(pids.grandchild));
-  w.kill();
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline && (alive(pids.child) || alive(pids.grandchild))) await new Promise((r) => setTimeout(r, 100));
-  const left = [pids.child, pids.grandchild].filter(alive);
-  for (const pid of left) process.kill(pid);
-  assert.deepEqual(left, []);
+  const pids = await firstLine(w.stdout);
+  try {
+    assert.ok(alive(pids.child) && alive(pids.grandchild));
+    w.kill();
+    assert.ok(await waitFor(() => !alive(pids.child)), 'Claude still runs after the launcher was killed');
+    assert.ok(alive(pids.grandchild), 'a process Claude started was killed with the launcher');
+  } finally {
+    kill(pids.child);
+    kill(pids.grandchild);
+  }
+});
+
+// A program Claude opens with "start" (an app, a dev server) must outlive the chat, like without the launcher.
+const startKeeper = (dir, stay) => {
+  const keeper = path.join(dir, 'keeper.cjs');
+  const pidFile = path.join(dir, 'keeper.pid');
+  fs.writeFileSync(keeper, "require('fs').writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);");
+  const child = path.join(dir, 'starter.cjs');
+  fs.writeFileSync(child, `
+const { execSync } = require('child_process');
+execSync('start "" ' + ${JSON.stringify(JSON.stringify(process.execPath))} + ' ' + ${JSON.stringify(JSON.stringify(keeper))} + ' ' + ${JSON.stringify(JSON.stringify(pidFile))}, { stdio: 'ignore', windowsHide: true });
+process.stdout.write(JSON.stringify({ child: process.pid }) + '\\n');
+${stay ? 'setInterval(() => {}, 1000);' : ''}
+`);
+  return { child, pidFile };
+};
+const keeperPid = async (pidFile) => {
+  assert.ok(await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').length > 0), 'the started program never ran');
+  return Number(fs.readFileSync(pidFile, 'utf8'));
+};
+
+test('launcher: a program Claude starts with "start" outlives the launcher when Claude exits', { skip }, async () => {
+  const { dir, exe } = freshExe();
+  const { child, pidFile } = startKeeper(dir, false);
+  const w = spawn(exe, [process.execPath, child], { stdio: ['ignore', 'pipe', 'inherit'] });
+  // 'exit', not 'close': the started program inherits the pipe, as it would without the launcher
+  await new Promise((res) => w.on('exit', res));
+  const pid = await keeperPid(pidFile);
+  try {
+    await new Promise((r) => setTimeout(r, 500));
+    assert.ok(alive(pid), 'the started program died with the launcher');
+  } finally {
+    kill(pid);
+  }
+});
+
+test('launcher: a program Claude starts with "start" outlives a killed launcher; Claude itself ends', { skip }, async () => {
+  const { dir, exe } = freshExe();
+  const { child, pidFile } = startKeeper(dir, true);
+  const w = spawn(exe, [process.execPath, child], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const pids = await firstLine(w.stdout);
+  const pid = await keeperPid(pidFile);
+  try {
+    w.kill();
+    assert.ok(await waitFor(() => !alive(pids.child)), 'Claude still runs after the launcher was killed');
+    await new Promise((r) => setTimeout(r, 500));
+    assert.ok(alive(pid), 'the started program died with the launcher');
+  } finally {
+    kill(pids.child);
+    kill(pid);
+  }
 });
 
 test('launcher: adds little latency to a round trip', { skip }, async () => {

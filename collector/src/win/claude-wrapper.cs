@@ -3,6 +3,8 @@
 // It runs Claude (or the user's previous wrapper, named in claude-wrapper.next) unchanged: stdin and
 // stderr are inherited, stdout bytes are forwarded as they arrive. Each rate_limit_event line of the
 // output is also appended to claude-events.jsonl next to this exe. Capture code never breaks Claude.
+// Only the started program is put in a kill-on-close job: if this launcher dies, Claude dies with it, but
+// what Claude starts (apps, dev servers) silently leaves the job and lives on, as without the launcher.
 // Compiled at install time with the .NET Framework 4 csc.exe (C# 5: no newer syntax here).
 using System;
 using System.Collections.Generic;
@@ -16,7 +18,7 @@ using System.Threading;
 static class ClaudeWrapper
 {
     const int MaxLine = 1024 * 1024;
-    const uint JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x800;
+    const uint JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK = 0x1000;
     const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
     const int JobObjectExtendedLimitInformation = 9;
 
@@ -61,10 +63,7 @@ static class ClaudeWrapper
     [DllImport("kernel32.dll")]
     static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 
-    [DllImport("kernel32.dll")]
-    static extern IntPtr GetCurrentProcess();
-
-    static IntPtr job = IntPtr.Zero; // never closed: the OS closes it when this process ends, killing the tree
+    static IntPtr job = IntPtr.Zero; // never closed: the OS closes it when this process ends, killing the child
 
     static string eventsPath;
     static readonly MemoryStream line = new MemoryStream();
@@ -76,7 +75,6 @@ static class ClaudeWrapper
     {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         eventsPath = Path.Combine(dir, "claude-events.jsonl");
-        EnterKillOnCloseJob();
 
         string next = ReadFirstLine(Path.Combine(dir, "claude-wrapper.next"));
         string program;
@@ -109,6 +107,7 @@ static class ClaudeWrapper
             Console.Error.WriteLine("claude-wrapper: could not start " + program + ": " + e.Message);
             return 1;
         }
+        PutInKillOnCloseJob(child);
 
         Thread pump = new Thread(delegate () { Pump(child.StandardOutput.BaseStream); });
         pump.IsBackground = true;
@@ -119,15 +118,15 @@ static class ClaudeWrapper
         return child.ExitCode;
     }
 
-    static void EnterKillOnCloseJob()
+    static void PutInKillOnCloseJob(Process child)
     {
         try
         {
             job = CreateJobObject(IntPtr.Zero, null);
             if (job == IntPtr.Zero) return;
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-            // breakaway stays allowed so a program that explicitly asks for it does not fail to start
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            // silent breakaway: processes the child starts are not in this job
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
             int size = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
             IntPtr ptr = Marshal.AllocHGlobal(size);
             try
@@ -135,7 +134,7 @@ static class ClaudeWrapper
                 Marshal.StructureToPtr(info, ptr, false);
                 if (SetInformationJobObject(job, JobObjectExtendedLimitInformation, ptr, (uint)size))
                 {
-                    AssignProcessToJobObject(job, GetCurrentProcess());
+                    AssignProcessToJobObject(job, child.Handle);
                 }
             }
             finally
@@ -145,7 +144,7 @@ static class ClaudeWrapper
         }
         catch
         {
-            // without the job Claude still runs; only the tree cleanup is lost
+            // without the job Claude still runs; only the cleanup when the launcher is killed is lost
         }
     }
 
