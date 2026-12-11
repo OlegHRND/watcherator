@@ -24,6 +24,32 @@ test('accepts a good batch and normalises window -> win', () => {
   assert.equal(r.value[0].window, undefined);
 });
 
+const M = (output) => ({ input: 1, output, cache_write: 0, cache_read: 0 });
+
+test('drops model names that do not fit the tool, and counts only kept output', () => {
+  const r = validateBatch({ samples: [sample({ tokens: { 'claude-opus-5-5': M(10), 'gpt-5': M(500) } })] }, NOW);
+  assert.equal(r.ok, true);
+  assert.deepEqual(Object.keys(r.value[0].tokens), ['claude-opus-5-5']);
+  assert.equal(r.value[0].dropped_weight, 500.2);
+  assert.equal(validateBatch({ samples: [sample({ tokens: { 'claude-x': M(0), 'gpt-5': M(500) } })] }, NOW).ok, false);
+});
+
+test('accepts codex model names and plans', () => {
+  for (const model of ['gpt-5.1-codex', 'codex-mini-latest', 'o3', 'o4-mini']) {
+    const r = validateBatch({ samples: [sample({ tool: 'codex', plan_key: 'codex/plus', tokens: { [model]: M(5) } })] }, NOW);
+    assert.equal(r.ok, true, model);
+  }
+});
+
+test('tokens are a null-prototype object; __proto__ keys never reach it', () => {
+  const body = JSON.parse('{"samples":[' + JSON.stringify(sample()).replace('"tokens":{', '"tokens":{"__proto__":{"input":0,"output":999,"cache_write":0,"cache_read":0},') + ']}');
+  const r = validateBatch(body, NOW);
+  assert.equal(r.ok, true);
+  assert.equal(Object.getPrototypeOf(r.value[0].tokens), null);
+  assert.deepEqual(Object.keys(r.value[0].tokens), ['claude-opus-5-5']);
+});
+
+
 const bad = [
   ['no samples', {}],
   ['empty', { samples: [] }],
@@ -38,6 +64,11 @@ const bad = [
   ['negative tokens', { samples: [sample({ tokens: { m: { input: -1, output: 5, cache_write: 0, cache_read: 0 } } })] }],
   ['zero output', { samples: [sample({ tokens: { m: { input: 1, output: 0, cache_write: 0, cache_read: 0 } } })] }],
   ['bad model name', { samples: [sample({ tokens: { 'a|b': { input: 1, output: 5, cache_write: 0, cache_read: 0 } } })] }],
+  ['unknown plan', { samples: [sample({ plan_key: 'claude/ultra' })] }],
+  ['made-up plan suffix', { samples: [sample({ plan_key: 'claude/max_5x.x' })] }],
+  ['tokens array', { samples: [sample({ tokens: [{ input: 1, output: 5, cache_write: 0, cache_read: 0 }] })] }],
+  ['token counts array', { samples: [sample({ tokens: { 'claude-x': [1, 5, 0, 0] } })] }],
+  ['only foreign models', { samples: [sample({ tokens: { 'gpt-5': { input: 1, output: 5, cache_write: 0, cache_read: 0 } } })] }],
   ['two installs', { samples: [sample(), sample({ install_id: '99999999-2222-4333-8444-555555555555' })] }],
 ];
 for (const [name, body] of bad) {
