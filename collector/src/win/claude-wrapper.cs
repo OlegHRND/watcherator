@@ -76,7 +76,13 @@ static class ClaudeWrapper
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         eventsPath = Path.Combine(dir, "claude-events.jsonl");
 
-        string next = ReadFirstLine(Path.Combine(dir, "claude-wrapper.next"));
+        // the previous wrapper, unless it is this launcher again or we already run inside our own chain
+        string next = "";
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WATCHERATOR_WRAPPED")))
+        {
+            next = ReadFirstLine(Path.Combine(dir, "claude-wrapper.next"));
+            if (next.Length > 0 && IsSelf(next)) next = "";
+        }
         string program;
         List<string> rest = new List<string>(args);
         if (next.Length > 0)
@@ -97,6 +103,7 @@ static class ClaudeWrapper
         ProcessStartInfo psi = new ProcessStartInfo(program, JoinArguments(rest));
         psi.UseShellExecute = false;
         psi.RedirectStandardOutput = true;
+        psi.EnvironmentVariables["WATCHERATOR_WRAPPED"] = "1";
         Process child;
         try
         {
@@ -145,6 +152,19 @@ static class ClaudeWrapper
         catch
         {
             // without the job Claude still runs; only the cleanup when the launcher is killed is lost
+        }
+    }
+
+    static bool IsSelf(string file)
+    {
+        try
+        {
+            string self = Path.GetFullPath(System.Reflection.Assembly.GetEntryAssembly().Location);
+            return string.Equals(Path.GetFullPath(file), self, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
         }
     }
 

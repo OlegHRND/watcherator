@@ -10,13 +10,27 @@ const MAX_LINE = 1024 * 1024;
 const MARK = '"type":"rate_limit_event"';
 const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
 
-// What to run: the user's previous wrapper (first line of claude-wrapper.next) with all args, or the bundled Claude.
-export function chainTarget(dir, argv) {
-  let next = '';
+const realOrResolved = (file) => {
   try {
-    next = fs.readFileSync(path.join(dir, 'claude-wrapper.next'), 'utf8').split(/\r?\n/)[0].trim();
+    return fs.realpathSync(file);
   } catch {
-    // no previous wrapper
+    return path.resolve(file);
+  }
+};
+const samePath = (a, b) => realOrResolved(a).toLowerCase() === realOrResolved(b).toLowerCase();
+
+// What to run: the user's previous wrapper (first line of claude-wrapper.next) with all args, or the bundled
+// Claude. The previous wrapper is skipped when it is our own launcher, or when we already run inside our own
+// chain (WATCHERATOR_WRAPPED is set), so the launcher can never start itself over and over.
+export function chainTarget(dir, argv, env = process.env) {
+  let next = '';
+  if (!env.WATCHERATOR_WRAPPED) {
+    try {
+      next = fs.readFileSync(path.join(dir, 'claude-wrapper.next'), 'utf8').split(/\r?\n/)[0].trim();
+    } catch {
+      // no previous wrapper
+    }
+    if (next && ['claude-wrapper', 'claude-wrapper.exe'].some((n) => samePath(next, path.join(dir, n)))) next = '';
   }
   return next ? { cmd: next, args: argv } : { cmd: argv[0], args: argv.slice(1) };
 }
@@ -93,7 +107,7 @@ export function run({ argv, dir, stdout = process.stdout, stderr = process.stder
     }
     let child;
     try {
-      child = spawnImpl(cmd, args, { stdio: ['inherit', 'pipe', 'inherit'] });
+      child = spawnImpl(cmd, args, { stdio: ['inherit', 'pipe', 'inherit'], env: { ...process.env, WATCHERATOR_WRAPPED: '1' } });
     } catch (e) {
       stderr.write(`claude-wrapper: could not start ${cmd}: ${e.message}\n`);
       return done({ code: 1, signal: null });

@@ -173,6 +173,37 @@ test('install chains an existing VS Code wrapper and uninstall puts it back', ()
   assert.ok(!fs.existsSync(p.wrapperExe));
 });
 
+test('install never chains to its own launcher and recovers the original from claude-wrapper.next', () => {
+  const mine = 'D:\\tools\\my-wrapper.exe';
+  // config lost while the setting holds our launcher: the original comes back from claude-wrapper.next
+  let p = vsHome({ settings: '{}' });
+  fs.mkdirSync(p.root, { recursive: true });
+  fs.writeFileSync(p.vscodeSettings, JSON.stringify({ [KEY]: p.wrapperExe }));
+  fs.writeFileSync(p.wrapperNext, mine + '\n');
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  assert.equal(readJson(p.config, null).originalVsCodeWrapper, mine);
+  assert.equal(fs.readFileSync(p.wrapperNext, 'utf8'), mine);
+  assert.equal(vsValue(p), p.wrapperExe);
+
+  // the setting names our launcher in another spelling, and so does claude-wrapper.next
+  p = vsHome({ settings: '{}' });
+  fs.mkdirSync(p.root, { recursive: true });
+  const other = p.wrapperExe.toUpperCase().replace(/\\/g, '/');
+  fs.writeFileSync(p.vscodeSettings, JSON.stringify({ [KEY]: other }));
+  fs.writeFileSync(p.wrapperNext, other);
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  assert.equal(readJson(p.config, null).originalVsCodeWrapper, null);
+  assert.equal(fs.readFileSync(p.wrapperNext, 'utf8'), '');
+
+  // WATCHERATOR_HOME elsewhere: our launcher path does not end in .watcherator, still never chained
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
+  p = { ...vsHome({ settings: '{}' }) };
+  const q = paths({ WATCHERATOR_USER_HOME: p.home, WATCHERATOR_HOME: path.join(h, 'wtr-data'), WATCHERATOR_VSCODE_SETTINGS: p.vscodeSettings, WATCHERATOR_VSCODE_EXT_DIR: p.vscodeExtDir });
+  fs.writeFileSync(q.vscodeSettings, JSON.stringify({ [KEY]: q.wrapperExe }));
+  install({ p: q, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  assert.equal(fs.readFileSync(q.wrapperNext, 'utf8'), '');
+});
+
 test('install on Linux writes an executable script with the node shebang', () => {
   const p = vsHome();
   const r = install({ p, platform: 'linux', run: () => {}, findNode: () => '/usr/bin/node' });

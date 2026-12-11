@@ -52,9 +52,33 @@ test('launcher: chains to the previous wrapper in claude-wrapper.next', { skip }
   const { dir, exe } = freshExe();
   const child = fakeChild(dir);
   fs.writeFileSync(path.join(dir, 'claude-wrapper.next'), process.execPath + '\r\n');
-  const r = spawnSync(exe, [child, '--y'], { input: 'hello stdin' });
+  const r = spawnSync(exe, [child, '--y'], { input: 'hello stdin', env: { ...process.env, WATCHERATOR_WRAPPED: '' } });
   assert.equal(r.stdout.toString('utf8'), expectedOut(['--y']));
   assert.equal(r.status, 3);
+});
+
+test('launcher: a claude-wrapper.next naming the launcher itself is ignored (no loop)', { skip }, () => {
+  const { dir, exe } = freshExe();
+  const child = fakeChild(dir);
+  // another spelling of the same path
+  fs.writeFileSync(path.join(dir, 'claude-wrapper.next'), exe.toUpperCase().replace(/\\/g, '/') + '\n');
+  const r = spawnSync(exe, [process.execPath, child], { input: 'hello stdin', timeout: 15000 });
+  assert.equal(r.error, undefined);
+  assert.equal(r.stdout.toString('utf8'), expectedOut([]));
+  assert.equal(r.status, 3);
+});
+
+test('launcher: sets WATCHERATOR_WRAPPED=1 and, when it is already set, skips claude-wrapper.next', { skip }, () => {
+  const { dir, exe } = freshExe();
+  const child = path.join(dir, 'env.cjs');
+  fs.writeFileSync(child, "process.stdout.write('wrapped=' + process.env.WATCHERATOR_WRAPPED);");
+  let r = spawnSync(exe, [process.execPath, child], { env: { ...process.env, WATCHERATOR_WRAPPED: '' } });
+  assert.equal(r.stdout.toString(), 'wrapped=1');
+  fs.writeFileSync(path.join(dir, 'claude-wrapper.next'), path.join(dir, 'missing-wrapper.exe'));
+  r = spawnSync(exe, [process.execPath, child], { env: { ...process.env, WATCHERATOR_WRAPPED: '1' } });
+  assert.equal(r.stderr.toString(), '');
+  assert.equal(r.stdout.toString(), 'wrapped=1');
+  assert.equal(r.status, 0);
 });
 
 test('launcher: a program that cannot start gives exit code 1 and a message', { skip }, () => {

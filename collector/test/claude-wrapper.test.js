@@ -9,8 +9,8 @@ import { EVENT, fakeChild, expectedOut } from './fake-claude.js';
 
 const MODULE = new URL('../src/claude-wrapper.js', import.meta.url).href;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-wrap-'));
-const runWrapper = (dir, argv) =>
-  spawnSync(process.execPath, ['--input-type=module', '-e', `import { main } from ${JSON.stringify(MODULE)}; main({ argv: process.argv.slice(1), dir: ${JSON.stringify(dir)} });`, ...argv], { input: 'hello stdin' });
+const runWrapper = (dir, argv, env = { ...process.env, WATCHERATOR_WRAPPED: '' }) =>
+  spawnSync(process.execPath, ['--input-type=module', '-e', `import { main } from ${JSON.stringify(MODULE)}; main({ argv: process.argv.slice(1), dir: ${JSON.stringify(dir)} });`, ...argv], { input: 'hello stdin', env, timeout: 15000 });
 const events = (dir) => fs.readFileSync(path.join(dir, 'claude-events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 test('wrapper: stdout passes through byte for byte, stdin reaches the child, exit code kept, one event captured', () => {
@@ -33,6 +33,28 @@ test('wrapper: a previous wrapper in claude-wrapper.next runs first, with the bu
   const r = runWrapper(dir, [child, '--y']);
   assert.equal(r.stdout.toString('utf8'), expectedOut(['--y']));
   assert.equal(r.status, 3);
+});
+
+test('wrapper: a claude-wrapper.next naming our own launcher is ignored (no loop)', () => {
+  const dir = tmp();
+  const child = fakeChild(dir);
+  fs.writeFileSync(path.join(dir, 'claude-wrapper.next'), path.join(dir, 'claude-wrapper').toUpperCase() + '\n');
+  const r = runWrapper(dir, [process.execPath, child]);
+  assert.equal(r.stdout.toString('utf8'), expectedOut([]));
+  assert.equal(r.status, 3);
+});
+
+test('wrapper: sets WATCHERATOR_WRAPPED=1 and, when it is already set, skips claude-wrapper.next', () => {
+  const dir = tmp();
+  const child = path.join(dir, 'env.cjs');
+  fs.writeFileSync(child, "process.stdout.write('wrapped=' + process.env.WATCHERATOR_WRAPPED);");
+  let r = runWrapper(dir, [process.execPath, child], { ...process.env, WATCHERATOR_WRAPPED: '' });
+  assert.equal(r.stdout.toString(), 'wrapped=1');
+  fs.writeFileSync(path.join(dir, 'claude-wrapper.next'), path.join(dir, 'missing-wrapper'));
+  r = runWrapper(dir, [process.execPath, child], { ...process.env, WATCHERATOR_WRAPPED: '1' });
+  assert.equal(r.stderr.toString(), '');
+  assert.equal(r.stdout.toString(), 'wrapped=1');
+  assert.equal(r.status, 0);
 });
 
 test('wrapper: a child that cannot start gives a message and exit code 1', () => {

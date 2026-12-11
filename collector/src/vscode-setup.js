@@ -22,8 +22,34 @@ export function claudeExtensionInstalled(p) {
 // VS Code with the Claude extension: its user settings folder exists and the extension is installed.
 export const vscodePresent = (p) => fs.existsSync(path.dirname(p.vscodeSettings)) && claudeExtensionInstalled(p);
 
-const isOurs = (value, config) =>
-  typeof value === 'string' && (value === config.vscodeWrapper || /[\\/]\.watcherator[\\/]claude-wrapper(\.exe)?$/i.test(value));
+const samePath = (a, b) => {
+  try {
+    return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+  } catch {
+    return false;
+  }
+};
+
+// Our launcher, in any spelling: the recorded value, this install's launcher files, or the usual location.
+const isOurs = (value, config, p) =>
+  typeof value === 'string' && value.trim() !== '' &&
+  (value === config.vscodeWrapper || samePath(value, p.wrapperExe) || samePath(value, p.wrapperScript) ||
+    /[\\/]\.watcherator[\\/]claude-wrapper(\.exe)?$/i.test(value.trim()));
+
+function readNext(p) {
+  try {
+    return fs.readFileSync(p.wrapperNext, 'utf8').split(/\r?\n/)[0].trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// The user's own wrapper that ours replaced (null: none). Never our own launcher. When config.json lost it
+// (originalVsCodeWrapper missing), claude-wrapper.next still holds it.
+function originalWrapper(p, config) {
+  const recorded = config.originalVsCodeWrapper !== undefined ? config.originalVsCodeWrapper : readNext(p);
+  return typeof recorded === 'string' && !isOurs(recorded, config, p) ? recorded : null;
+}
 
 // Builds the exe (Windows) or writes the script (macOS/Linux). Returns { file, note }.
 function placeLauncher({ p, platform, config, node, csc, compile, rename }) {
@@ -68,9 +94,9 @@ export function setupVsCode({ p, platform = process.platform, config, node = pro
   } catch (e) {
     return skipped(e.message);
   }
-  const original = isOurs(current.value, config)
-    ? config.originalVsCodeWrapper ?? null
-    : typeof current.value === 'string' ? current.value : null;
+  const original = isOurs(current.value, config, p)
+    ? originalWrapper(p, config)
+    : typeof current.value === 'string' && current.value.trim() ? current.value : null;
   fs.writeFileSync(p.wrapperNext, original ?? '');
   const set = setWrapperSetting(p.vscodeSettings, launcher.file);
   if (!set.ok) return skipped(`${set.reason}, so it was left alone`);
