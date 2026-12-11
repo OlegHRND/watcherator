@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { tick } from '../src/tick.js';
+import { paths } from '../src/paths.js';
+import { writeJson, appendJsonl, readJsonl } from '../src/jsonfile.js';
+
+const jwt = (payload) => ['e30', Buffer.from(JSON.stringify(payload)).toString('base64url'), 'sig'].join('.');
+
+function fakeHome(now) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
+  const p = paths({ WATCHERATOR_USER_HOME: home });
+  const iso = (ms) => new Date(ms).toISOString();
+  const t = (min) => now - 60 * 60000 + min * 60000;
+
+  // Claude: credentials, one session with a duplicated message id, wrapper readings
+  fs.mkdirSync(path.join(p.claudeDir, 'projects', 'proj'), { recursive: true });
+  writeJson(path.join(p.claudeDir, '.credentials.json'), { claudeAiOauth: { rateLimitTier: 'default_claude_max_5x' } });
+  const msg = (id, min, out) => JSON.stringify({ type: 'assistant', timestamp: iso(t(min)), message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 5, output_tokens: out, cache_creation_input_tokens: 0, cache_read_input_tokens: 1000 } } });
+  fs.writeFileSync(path.join(p.claudeDir, 'projects', 'proj', 's.jsonl'), [msg('a', 12, 3000), msg('a', 12, 3000), msg('b', 25, 500)].join('\n') + '\n');
+  for (const [min, pct] of [[0, 7], [10, 8], [30, 9]]) appendJsonl(p.claudePct, { ts: t(min), window: '5h', pct, resetsAt: 7000 });
+
+  // Codex: credentials and one session crossing 2 -> 3 -> 4 in the 5h window
+  fs.mkdirSync(path.join(p.codexDir, 'sessions', '2026', '12', '11'), { recursive: true });
+  writeJson(path.join(p.codexDir, 'auth.json'), { tokens: { id_token: jwt({ 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } }) } });
+  const ev = (min, out, pct) => JSON.stringify({ timestamp: iso(t(min)), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: out * 10, cached_input_tokens: out * 5, output_tokens: out } }, rate_limits: { limit_id: 'codex', primary: { used_percent: pct, window_minutes: 300, resets_at: 8000 }, secondary: { used_percent: 0, window_minutes: 10080, resets_at: 9000 } } } });
+  fs.writeFileSync(path.join(p.codexDir, 'sessions', '2026', '12', '11', 'rollout-x.jsonl'), [
+    JSON.stringify({ timestamp: iso(t(0)), type: 'turn_context', payload: { model: 'gpt-6.1-sol' } }),
+    ev(1, 100, 2), ev(5, 200, 3), ev(20, 2000, 3), ev(40, 4000, 4),
+  ].join('\n') + '\n');
+
+  writeJson(p.config, { installId: '11111111-2222-4333-8444-555555555555', endpoint: 'https://x.test' });
+  return p;
+}
+
+test('tick builds samples for both tools, queues and sends them, and never resends', async () => {
+  const now = Date.now();
+  const p = fakeHome(now);
+  const posted = [];
+  const fetchImpl = async (_url, init) => {
+    posted.push(...JSON.parse(init.body).samples);
+    return { ok: true, status: 200 };
+  };
+  const first = await tick({ p, now, fetchImpl });
+  assert.equal(first.queued, 2);
+  assert.equal(first.sent, 2);
+
+  const claude = posted.find((s) => s.tool === 'claude');
+  assert.equal(claude.plan_key, 'claude/max_5x');
+  assert.equal(claude.window, '5h');
+  assert.deepEqual([claude.pct_from, claude.pct_to], [8, 9]);
+  assert.deepEqual(claude.tokens, { 'claude-opus-5-5': { input: 10, output: 3500, cache_write: 0, cache_read: 2000 } });
+  assert.equal(claude.install_id, '11111111-2222-4333-8444-555555555555');
+
+  const codex = posted.find((s) => s.tool === 'codex');
+  assert.equal(codex.plan_key, 'codex/plus');
+  assert.deepEqual([codex.pct_from, codex.pct_to], [3, 4]);
+  assert.deepEqual(codex.tokens, { 'gpt-6.1-sol': { input: 19000, output: 3800, cache_write: 0, cache_read: 19000 } });
+
+  const second = await tick({ p, now: now + 1000, fetchImpl });
+  assert.equal(second.queued, 0);
+  assert.equal(readJsonl(p.sent).length, 2);
+});
+
+test('tick refuses to run before install', async () => {
+  const p = paths({ WATCHERATOR_USER_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')) });
+  await assert.rejects(tick({ p }), /not installed/);
+});
