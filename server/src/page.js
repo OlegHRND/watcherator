@@ -80,7 +80,7 @@ export function renderPage(summary) {
 }
 
 // Public source repository; filled in once the repo exists. Empty = no link shown.
-export const SOURCE_URL = '';
+export const SOURCE_URL = 'https://github.com/OlegHRND/watcherator';
 
 const sourceLink = () => (SOURCE_URL ? ` · <a href="${esc(SOURCE_URL)}">Source code</a>` : '');
 

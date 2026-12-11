@@ -3,9 +3,27 @@
   "version": "0.1.0",
   "description": "Measures how many tokens 1% of your AI subscription limit buys and reports it anonymously to the community.",
   "type": "module",
-  "bin": { "watcherator": "bin/watcherator.js" },
-  "files": ["bin", "src"],
-  "engines": { "node": ">=20.1" },
-  "scripts": { "test": "node --test" },
-  "license": "MIT"
+  "bin": {
+    "watcherator": "bin/watcherator.js"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "engines": {
+    "node": ">=20.1"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OlegHRND/watcherator.git",
+    "directory": "collector"
+  },
+  "homepage": "https://watcherator.watcherator-server.workers.dev",
+  "bugs": {
+    "url": "https://github.com/OlegHRND/watcherator/issues"
+  }
 }

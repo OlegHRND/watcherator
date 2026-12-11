@@ -2799,13 +2799,13 @@ Expected: a task with next run time within 5 minutes. After it runs, `~/.watcher
 Run: `node collector/bin/watcherator.js show`
 Expected: sample lines with only the allowed fields. Compare a Codex sample's token numbers by hand against the session file for that time range.
 
-- [ ] **Step 5: Uninstall test** (Oleg reinstalls for real in Task 22)
+- [ ] **Step 5: Uninstall test** (the maintainer reinstalls for real in Task 22)
 
 Run: `node collector/bin/watcherator.js uninstall --keep-data`, then confirm `~/.claude/settings.json` `statusLine` is back to what it was before Step 1 (or absent), and `schtasks /Query /TN Watcherator` reports it does not exist.
 
 ---
 
-## Part C — Go live (needs Oleg for account sign-ups)
+## Part C — Go live (needs the maintainer for account sign-ups)
 
 ### Task 20: GitHub repo (public)
 
@@ -2840,7 +2840,7 @@ See the About page on the live site, or `server/src/page.js` (`renderAbout`).
 
 (`SUBDOMAIN` is replaced in Task 22, Step 2.)
 
-- [ ] **Step 2: Oleg creates a GitHub account (if needed) and installs GitHub CLI**
+- [ ] **Step 2: The maintainer creates a GitHub account (if needed) and installs GitHub CLI**
 
 Run: `winget install --id GitHub.cli -e`, then `gh auth login` (browser sign-in).
 
@@ -2855,7 +2855,7 @@ Expected: the repo URL is printed and the code appears on GitHub.
 
 ### Task 21: Cloudflare account and database
 
-- [ ] **Step 1: Oleg signs up at https://dash.cloudflare.com/sign-up** (free plan, no card needed).
+- [ ] **Step 1: The maintainer signs up at https://dash.cloudflare.com/sign-up** (free plan, no card needed).
 - [ ] **Step 2: Log Wrangler in**
 
 Run: `cd server && npx wrangler login` (browser sign-in)
@@ -2907,7 +2907,7 @@ git commit -m "chore: point collector at the live server"
 git push
 ```
 
-- [ ] **Step 5: Oleg creates an npm account (https://www.npmjs.com/signup) and logs in**
+- [ ] **Step 5: The maintainer creates an npm account (https://www.npmjs.com/signup) and logs in**
 
 Run: `npm login`
 
@@ -2916,7 +2916,7 @@ Run: `npm login`
 Run: `cd collector && npm publish --access public`
 Expected: `+ watcherator@0.1.0`.
 
-- [ ] **Step 7: Install for real on Oleg's PC**
+- [ ] **Step 7: Install for real on the maintainer's PC**
 
 Run: `npx watcherator@latest install`
 Expected: `Watching: claude/max_5x, codex/team` and a first pass. Within an hour (next cron) the live page shows the first cards. If not, check `~/.watcherator/watcherator.log`.
