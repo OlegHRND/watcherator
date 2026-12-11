@@ -286,3 +286,39 @@ test('a launcher in use is renamed aside and replaced; leftovers go on later ins
   install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: newCompile } });
   assert.deepEqual(fs.readdirSync(p.root).filter((n) => n.includes('.old-')), []);
 });
+
+test('uninstall without config.json still restores the setting: original from claude-wrapper.next, else removed', () => {
+  const mine = 'D:\\tools\\my-wrapper.exe';
+  let p = vsHome({ settings: JSON.stringify({ [KEY]: mine, other: 1 }) });
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  fs.rmSync(p.config);
+  uninstall({ p, platform: 'win32', run: () => {}, keepData: false });
+  assert.equal(vsValue(p), mine);
+  assert.ok(!fs.existsSync(p.root));
+
+  p = vsHome({ settings: '{"other": 1}' });
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  fs.rmSync(p.config);
+  fs.rmSync(p.wrapperNext);
+  uninstall({ p, platform: 'win32', run: () => {}, keepData: false });
+  assert.deepEqual(parseJsonc(fs.readFileSync(p.vscodeSettings, 'utf8')), { other: 1 });
+  assert.ok(!fs.existsSync(p.root));
+});
+
+test('uninstall with an unreadable settings.json keeps the launcher and says how to fix it by hand', () => {
+  const p = vsHome({ settings: '{}' });
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  const broken = `{ "${KEY}": "${p.wrapperExe.replace(/\\/g, '\\\\')}", `;
+  fs.writeFileSync(p.vscodeSettings, broken);
+  const lines = uninstall({ p, platform: 'win32', run: () => {}, keepData: false });
+  assert.ok(lines.some((l) => l.includes(`remove the line "${KEY}" from ${p.vscodeSettings}`)), lines.join('\n'));
+  assert.equal(fs.readFileSync(p.vscodeSettings, 'utf8'), broken);
+  assert.ok(fs.existsSync(p.wrapperExe));
+  assert.ok(fs.existsSync(p.wrapperNext));
+  assert.ok(fs.existsSync(p.config));
+  // once fixed, uninstall again finishes the job
+  fs.writeFileSync(p.vscodeSettings, broken.replace(/, $/, '}'));
+  uninstall({ p, platform: 'win32', run: () => {}, keepData: false });
+  assert.equal(vsValue(p), undefined);
+  assert.ok(!fs.existsSync(p.root));
+});

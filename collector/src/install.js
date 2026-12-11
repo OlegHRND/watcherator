@@ -100,17 +100,19 @@ export function install({ p, platform = process.platform, run, endpoint = proces
 }
 
 export function uninstall({ p, platform = process.platform, run, keepData = false }) {
-  const config = readJson(p.config, {});
-  restoreClaudeStatusLine(p, config.originalStatusLine ?? null);
-  let lines = [];
+  const config = readJson(p.config, null);
+  restoreClaudeStatusLine(p, config?.originalStatusLine ?? null);
+  let vscode;
   try {
-    lines = teardownVsCode({ p, config });
+    vscode = teardownVsCode({ p, config: config ?? {}, again: 'npx watcherator uninstall' });
   } catch (e) {
-    lines.push(`VS Code: could not restore the setting (${e.message})`);
+    vscode = { ok: false, lines: [`VS Code: could not restore the setting (${e.message}); run npx watcherator uninstall again`] };
   }
   applyActions(unscheduleActions({ platform, p }), run);
-  if (!keepData) removeRoot(p);
-  return lines;
+  // the launcher must stay while the VS Code setting may still point to it
+  if (!keepData && vscode.ok) removeRoot(p);
+  else if (config && vscode.ok) writeJson(p.config, config);
+  return vscode.lines;
 }
 
 // A launcher exe still used by open VS Code chats cannot be deleted: remove everything else.

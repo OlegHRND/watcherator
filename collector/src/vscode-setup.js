@@ -3,7 +3,7 @@
 // rate_limit_event lines to claude-events.jsonl (read by tick).
 import fs from 'node:fs';
 import path from 'node:path';
-import { readWrapperSetting, setWrapperSetting, restoreWrapperSetting } from './vscode.js';
+import { readWrapperSetting, setWrapperSetting, restoreWrapperSetting, KEY } from './vscode.js';
 import { cscPath, compileLauncher, sourceHash, LAUNCHER_SOURCE } from './launcher.js';
 
 export const ON = 'VS Code: Claude limit readings on (takes effect in new Claude chats)';
@@ -168,21 +168,37 @@ export function setupVsCode({ p, platform = process.platform, config, node = pro
   return launcher.note ? `${ON}; ${launcher.note}` : ON;
 }
 
-// Restores the setting and removes the launcher. Returns lines worth telling the user.
-export function teardownVsCode({ p, config }) {
+// Turns VS Code capture off: restores the setting (or removes the entry) while it holds our launcher, in any
+// spelling and even when config.json is gone, then deletes the launcher files. When settings.json cannot be
+// read or edited, nothing is deleted and the user is told how to fix it by hand (ok: false); config is then
+// left as it was. On success the VS Code fields are removed from config. again: the command to run afterwards.
+export function teardownVsCode({ p, config, again = 'npx watcherator vscode off' }) {
   const lines = [];
-  if (config.vscodeWrapper) {
-    const r = restoreWrapperSetting(p.vscodeSettings, config.originalVsCodeWrapper ?? null, config.vscodeWrapper);
-    if (!r.ok) lines.push(`VS Code settings.json could not be read; remove "claudeCode.claudeProcessWrapper" from it by hand.`);
+  const files = [p.wrapperNext, p.wrapperScript, p.wrapperExe];
+  const current = readWrapperSetting(p.vscodeSettings);
+  const original = originalWrapper(p, config);
+  const byHand = () => {
+    const back = original ? ` (or set it back to ${JSON.stringify(original)})` : '';
+    return `VS Code settings.json could not be read, so Watcherator left it and its Claude launcher in place. To fix it by hand, remove the line "${KEY}" from ${p.vscodeSettings}${back}, then run: ${again}`;
+  };
+  if (!current.ok) {
+    if (config.vscodeWrapper || files.some((file) => fs.existsSync(file))) return { ok: false, lines: [byHand()] };
+  } else if (isOurs(current.value, config, p)) {
+    const r = restoreWrapperSetting(p.vscodeSettings, original, current.value);
+    if (!r.ok) return { ok: false, lines: [byHand()] };
   }
-  for (const file of [p.wrapperNext, p.wrapperScript, p.wrapperExe]) {
+  for (const file of files) {
     try {
       fs.rmSync(file, { force: true });
     } catch (e) {
       if (file === p.wrapperExe && isLocked(e)) lines.push(`The Claude launcher is still used by open VS Code chats; it was left at ${file} (harmless, it is no longer used).`);
     }
   }
-  return lines;
+  cleanOldLaunchers(p);
+  delete config.vscodeWrapper;
+  delete config.originalVsCodeWrapper;
+  delete config.vscodeWrapperHash;
+  return { ok: true, lines };
 }
 
 // For show: is capture on, and when did the last VS Code reading arrive.
