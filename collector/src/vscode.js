@@ -157,12 +157,29 @@ export function readWrapperSetting(file) {
   return { exists, ok: !!a, value: a ? a.data[KEY] : undefined };
 }
 
+// Writes a temp file in the same folder and renames it over the original, so VS Code (or a crash) never sees a
+// half-written settings.json. A symlinked settings.json (dotfiles) stays a link: its target is replaced.
 function write(file, before, after, exists) {
   if (after === before) return;
   const backup = `${file}.watcherator-backup`;
   if (exists && !fs.existsSync(backup)) fs.writeFileSync(backup, before);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, after);
+  let real = file;
+  let mode;
+  try {
+    real = fs.realpathSync(file);
+    mode = fs.statSync(real).mode;
+  } catch {
+    // a new file
+  }
+  const tmp = path.join(path.dirname(real), `.${path.basename(real)}.watcherator-${process.pid}.tmp`);
+  try {
+    fs.writeFileSync(tmp, after);
+    if (mode !== undefined) fs.chmodSync(tmp, mode & 0o7777);
+    fs.renameSync(tmp, real);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
 }
 
 // Sets the wrapper. Returns { ok, previous (the old string value or null), reason }.

@@ -99,3 +99,30 @@ test('one-line object: set then restore gives the original', () => {
   restoreWrapperSetting(file, null, WRAP);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
 });
+
+test('settings.json is replaced in one step (temp file + rename), with no temp file left', () => {
+  const before = '{"a": 1}';
+  const file = tmpFile(before);
+  // a hard link still sees the old bytes only if the file was replaced, not rewritten in place
+  const link = path.join(path.dirname(file), 'link.json');
+  fs.linkSync(file, link);
+  setWrapperSetting(file, WRAP);
+  assert.equal(readWrapperSetting(file).value, WRAP);
+  assert.equal(fs.readFileSync(link, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), ['link.json', 'settings.json', 'settings.json.watcherator-backup']);
+});
+
+test('a symlinked settings.json stays a symlink; its target is updated', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-vs-'));
+  const target = path.join(dir, 'dotfiles-settings.json');
+  fs.writeFileSync(target, '{"a": 1}');
+  const file = path.join(dir, 'settings.json');
+  try {
+    fs.symlinkSync(target, file, 'file');
+  } catch {
+    return t.skip('cannot create symlinks here');
+  }
+  setWrapperSetting(file, WRAP);
+  assert.ok(fs.lstatSync(file).isSymbolicLink());
+  assert.equal(readWrapperSetting(target).value, WRAP);
+});
