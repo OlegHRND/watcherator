@@ -142,3 +142,30 @@ test('tick skips a tool whose plan is not supported yet', async () => {
   await tick({ p, now, fetchImpl: async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; } });
   assert.deepEqual(posted.map((s) => s.tool), ['claude']);
 });
+
+test('a tick that does not detect Codex keeps its file offsets, so tokens are not counted twice', async () => {
+  const now = Date.now();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
+  const p = paths({ WATCHERATOR_USER_HOME: home });
+  const t = (min) => now - 60 * 60000 + min * 60000;
+  const iso = (min) => new Date(t(min)).toISOString();
+  const auth = path.join(p.codexDir, 'auth.json');
+  writeJson(auth, { tokens: { id_token: jwt({ 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } }) } });
+  const dir = path.join(p.codexDir, 'sessions', '2026', '12', '11');
+  fs.mkdirSync(dir, { recursive: true });
+  const ev = (min, out, pct) => JSON.stringify({ timestamp: iso(min), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 0, cached_input_tokens: 0, output_tokens: out } }, rate_limits: { limit_id: 'codex', primary: { used_percent: pct, window_minutes: 300, resets_at: 8000 } } } });
+  const file = path.join(dir, 'rollout-a.jsonl');
+  fs.writeFileSync(file, [JSON.stringify({ timestamp: iso(0), type: 'turn_context', payload: { model: 'gpt-6.1-sol' } }), ev(1, 100, 2), ev(5, 200, 3), ev(20, 2000, 3)].join('\n') + '\n');
+  writeJson(p.config, { installId: '11111111-2222-4333-8444-555555555555', endpoint: 'https://x.test' });
+  const posted = [];
+  const fetchImpl = async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; };
+  await tick({ p, now, fetchImpl });
+  const saved = fs.readFileSync(auth);
+  fs.rmSync(auth);
+  await tick({ p, now: now + 1000, fetchImpl });
+  fs.writeFileSync(auth, saved);
+  fs.appendFileSync(file, ev(40, 4000, 4) + '\n');
+  await tick({ p, now: now + 2000, fetchImpl });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].tokens['gpt-6.1-sol'].output, 3800);
+});

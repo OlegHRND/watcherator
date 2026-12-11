@@ -111,8 +111,10 @@ export async function tick({ p, now = Date.now(), fetchImpl = fetch }) {
     const state = readJson(p.state, null) ?? { files: {}, lastEnded: {}, data: {} };
     const queued = [];
     const seen = new Set();
+    const scanned = [];
     for (const { tool, planKey } of detectTools(p)) {
       if (!isSupportedPlan(planKey)) continue;
+      scanned.push(tool === 'claude' ? path.join(p.claudeDir, 'projects') : path.join(p.codexDir, 'sessions'));
       const data = (state.data[tool] ??= { events: [], readings: [] });
       if (tool === 'claude') ingestClaude(p, state, data, now, seen);
       else ingestCodex(p, state, data, now, seen);
@@ -128,7 +130,10 @@ export async function tick({ p, now = Date.now(), fetchImpl = fetch }) {
         if (fresh.length) state.lastEnded[key] = fresh.at(-1).endedAt;
       }
     }
-    for (const file of Object.keys(state.files)) if (!seen.has(file)) delete state.files[file];
+    // Forget only files that are gone from a session dir scanned in this tick. Offsets of a tool not
+    // detected this time are kept, or its files would be read again from the start later.
+    const inScanned = (file) => scanned.some((dir) => file.startsWith(dir + path.sep));
+    for (const file of Object.keys(state.files)) if (!seen.has(file) && inScanned(file)) delete state.files[file];
     for (const sample of queued) appendJsonl(p.queue, sample);
     state.lastTickAt = now;
     writeJson(p.state, state, { pretty: false });
