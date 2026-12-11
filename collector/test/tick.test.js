@@ -169,3 +169,27 @@ test('a tick that does not detect Codex keeps its file offsets, so tokens are no
   assert.equal(posted.length, 1);
   assert.equal(posted[0].tokens['gpt-6.1-sol'].output, 3800);
 });
+
+test('events of a model that does not fit the tool never leave the PC and do not count', async () => {
+  const now = Date.now();
+  const p = fakeHome(now);
+  const iso = (min) => new Date(now - 60 * 60000 + min * 60000).toISOString();
+  const odd = JSON.stringify({ type: 'assistant', timestamp: iso(20), message: { id: 'odd', model: 'secret-internal-model', usage: { input_tokens: 7, output_tokens: 9000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } });
+  fs.appendFileSync(path.join(p.claudeDir, 'projects', 'proj', 's.jsonl'), odd + '\n');
+  const posted = [];
+  await tick({ p, now, fetchImpl: async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; } });
+  const claude = posted.find((s) => s.tool === 'claude');
+  assert.deepEqual(Object.keys(claude.tokens), ['claude-opus-5-5']);
+  assert.equal(claude.tokens['claude-opus-5-5'].output, 3500);
+  assert.ok(!fs.readFileSync(p.sent, 'utf8').includes('secret-internal-model'));
+});
+
+test('a step whose tokens are all from an unknown model is not sent', async () => {
+  const now = Date.now();
+  const p = fakeHome(now);
+  const file = path.join(p.claudeDir, 'projects', 'proj', 's.jsonl');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('claude-opus-5-5', 'mystery'));
+  const posted = [];
+  await tick({ p, now, fetchImpl: async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; } });
+  assert.deepEqual(posted.map((s) => s.tool), ['codex']);
+});

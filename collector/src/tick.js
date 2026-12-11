@@ -9,7 +9,7 @@ import { parseCodexLine } from './codex-reader.js';
 import { mergeEvents, prune, levelOf, levelChanged } from './store.js';
 import { buildSamples } from './sampler.js';
 import { flush } from './sender.js';
-import { isSupportedPlan } from './supported.js';
+import { isSupportedPlan, modelFits } from './supported.js';
 
 const LOCK_MAX_AGE_MS = 10 * 60 * 1000;
 
@@ -120,11 +120,13 @@ export async function tick({ p, now = Date.now(), fetchImpl = fetch }) {
       else ingestCodex(p, state, data, now, seen);
       data.events = prune(data.events, now);
       data.readings = prune(data.readings, now);
+      // models the server would not accept never leave the PC, and their tokens do not count
+      const events = data.events.filter((e) => modelFits(tool, e.model));
       for (const window of ['5h', '7d']) {
         const key = `${tool}:${window}`;
         const fresh = buildSamples({
           readings: data.readings.filter((r) => r.window === window),
-          events: data.events,
+          events,
         }).filter((s) => s.endedAt > (state.lastEnded[key] ?? 0));
         for (const s of fresh) queued.push(toPayload(config, tool, planKey, window, s));
         if (fresh.length) state.lastEnded[key] = fresh.at(-1).endedAt;
