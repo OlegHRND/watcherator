@@ -8,7 +8,7 @@ import { describeTools } from './supported.js';
 
 const HELP = `watcherator: measures how many tokens 1% of your AI subscription limit buys
 
-  install      set up (status line wrapper + background task every 5 minutes)
+  install      set up (status line wrapper, VS Code Claude launcher, background task every 5 minutes)
   show         show exactly what was sent
   uninstall    remove everything (--keep-data keeps ~/.watcherator)
   tick         one collection pass (the background task runs this)
@@ -18,9 +18,10 @@ export async function main(args, { p = paths() } = {}) {
   const [cmd, ...rest] = args;
   switch (cmd) {
     case 'install': {
-      const { tools } = install({ p });
+      const { tools, vscode } = install({ p });
       console.log('Watcherator is on.');
       for (const line of describeTools(tools)) console.log(line);
+      if (vscode) console.log(vscode);
       const r = await tick({ p }).catch((e) => ({ error: e.message }));
       if (r.error) console.log(`First pass failed (will retry in 5 minutes): ${r.error}`);
       else console.log(`First pass: ${r.queued} samples found, ${r.sent} sent.`);
@@ -28,7 +29,7 @@ export async function main(args, { p = paths() } = {}) {
       return;
     }
     case 'uninstall':
-      uninstall({ p, keepData: rest.includes('--keep-data') });
+      for (const line of uninstall({ p, keepData: rest.includes('--keep-data') })) console.log(line);
       console.log('Watcherator removed.');
       return;
     case 'tick':

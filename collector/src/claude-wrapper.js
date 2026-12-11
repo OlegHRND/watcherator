@@ -127,6 +127,8 @@ export function run({ argv, dir, stdout = process.stdout, stderr = process.stder
       }
     }
     child.on('close', (code, signal) => done({ code, signal }));
+    // a grandchild may keep the pipe open after Claude exits: give the last bytes a moment, then stop
+    child.on('exit', (code, signal) => setTimeout(() => done({ code, signal }), 2000));
   });
 }
 

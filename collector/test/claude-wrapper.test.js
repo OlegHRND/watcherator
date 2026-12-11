@@ -72,3 +72,22 @@ test('wrapper: SIGTERM is forwarded and re-raised', { skip: process.platform ===
   assert.equal(code, null);
   assert.equal(signal, 'SIGTERM');
 });
+
+test('the installed macOS/Linux script runs the wrapper', async () => {
+  const { paths } = await import('../src/paths.js');
+  const { install } = await import('../src/install.js');
+  const { writeJson } = await import('../src/jsonfile.js');
+  const h = tmp();
+  const p = paths({ WATCHERATOR_USER_HOME: h, WATCHERATOR_VSCODE_SETTINGS: path.join(h, 'Code', 'User', 'settings.json'), WATCHERATOR_VSCODE_EXT_DIR: path.join(h, 'ext') });
+  fs.mkdirSync(path.join(p.claudeDir, 'projects'), { recursive: true });
+  writeJson(path.join(p.claudeDir, '.credentials.json'), { claudeAiOauth: { subscriptionType: 'pro' } });
+  fs.mkdirSync(path.dirname(p.vscodeSettings), { recursive: true });
+  fs.mkdirSync(path.join(p.vscodeExtDir, 'anthropic.claude-code-2.1.341-linux-x64'), { recursive: true });
+  install({ p, platform: 'linux', run: () => {}, findNode: () => process.execPath, endpoint: 'https://x.test' });
+  const child = fakeChild(tmp());
+  // run the script the way a shebang would: node <script> <bundled> <args>
+  const r = spawnSync(process.execPath, [p.wrapperScript, process.execPath, child, '--z'], { input: 'hello stdin' });
+  assert.equal(r.stdout.toString('utf8'), expectedOut(['--z']));
+  assert.equal(r.status, 3);
+  assert.equal(events(p.root).length, 1);
+});

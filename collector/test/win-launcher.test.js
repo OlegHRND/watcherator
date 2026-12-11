@@ -130,3 +130,25 @@ test('launcher: adds little latency to a round trip', { skip }, async () => {
   console.log(`round trip median: direct ${direct.toFixed(2)} ms, through the launcher ${wrapped.toFixed(2)} ms`);
   assert.ok(wrapped - direct < 20, `launcher adds ${wrapped - direct} ms`);
 });
+
+test('install builds a real launcher; its readings reach tick', { skip }, async () => {
+  const { paths } = await import('../src/paths.js');
+  const { install } = await import('../src/install.js');
+  const { tick } = await import('../src/tick.js');
+  const { writeJson } = await import('../src/jsonfile.js');
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
+  const p = paths({ WATCHERATOR_USER_HOME: h, WATCHERATOR_VSCODE_SETTINGS: path.join(h, 'AppData', 'Code', 'User', 'settings.json'), WATCHERATOR_VSCODE_EXT_DIR: path.join(h, 'ext') });
+  fs.mkdirSync(path.join(p.claudeDir, 'projects'), { recursive: true });
+  writeJson(path.join(p.claudeDir, '.credentials.json'), { claudeAiOauth: { subscriptionType: 'pro' } });
+  fs.mkdirSync(path.dirname(p.vscodeSettings), { recursive: true });
+  fs.mkdirSync(path.join(p.vscodeExtDir, 'anthropic.claude-code-2.1.341-win32-x64'), { recursive: true });
+  const r = install({ p, platform: 'win32', run: () => {}, endpoint: 'https://x.test' });
+  assert.match(r.vscode, /readings on/);
+  const child = fakeChild(fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')));
+  const out = spawnSync(p.wrapperExe, [process.execPath, child], { input: 'hello stdin' });
+  assert.equal(out.stdout.toString('utf8'), expectedOut([]));
+  await tick({ p, fetchImpl: async () => ({ ok: true, status: 200 }) });
+  const state = JSON.parse(fs.readFileSync(p.state, 'utf8'));
+  const readings = state.data.claude.readings;
+  assert.deepEqual(readings.map((x) => [x.window, x.pct]), [['5h', 19], ['7d', 3]]);
+});

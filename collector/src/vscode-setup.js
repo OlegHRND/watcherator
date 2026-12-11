@@ -1,0 +1,129 @@
+// Claude in VS Code: the extension never runs the status line, so Watcherator puts its own launcher in the
+// extension's claudeCode.claudeProcessWrapper setting. The launcher runs Claude unchanged and copies its
+// rate_limit_event lines to claude-events.jsonl (read by tick).
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readWrapperSetting, setWrapperSetting, restoreWrapperSetting } from './vscode.js';
+import { cscPath, compileLauncher, sourceHash, LAUNCHER_SOURCE } from './launcher.js';
+
+export const ON = 'VS Code: Claude limit readings on (takes effect in new Claude chats)';
+const skipped = (why) => `VS Code: skipped (${why})`;
+const isLocked = (e) => ['EBUSY', 'EPERM', 'EACCES'].includes(e?.code);
+
+export function claudeExtensionInstalled(p) {
+  try {
+    return fs.readdirSync(p.vscodeExtDir).some((n) => n.toLowerCase().startsWith('anthropic.claude-code-'));
+  } catch {
+    return false;
+  }
+}
+
+// VS Code with the Claude extension: its user settings folder exists and the extension is installed.
+export const vscodePresent = (p) => fs.existsSync(path.dirname(p.vscodeSettings)) && claudeExtensionInstalled(p);
+
+const isOurs = (value, config) =>
+  typeof value === 'string' && (value === config.vscodeWrapper || /[\\/]\.watcherator[\\/]claude-wrapper(\.exe)?$/i.test(value));
+
+// Builds the exe (Windows) or writes the script (macOS/Linux). Returns { file, note }.
+function placeLauncher({ p, platform, config, node, csc, compile, rename }) {
+  if (platform !== 'win32') {
+    const module = pathToFileURL(path.join(p.app, 'src', 'claude-wrapper.js')).href;
+    const script = `#!${node}\nimport(${JSON.stringify(module)}).then((m) => m.main({ argv: process.argv.slice(2), dir: ${JSON.stringify(p.root)} }));\n`;
+    fs.writeFileSync(p.wrapperScript, script);
+    fs.chmodSync(p.wrapperScript, 0o755);
+    return { file: p.wrapperScript };
+  }
+  if (!csc) throw new Error('csc.exe, the compiler that comes with Windows, was not found');
+  const installed = path.join(p.app, 'src', 'win', 'claude-wrapper.cs');
+  const source = fs.existsSync(installed) ? installed : LAUNCHER_SOURCE;
+  const hash = sourceHash(source);
+  if (fs.existsSync(p.wrapperExe) && config.vscodeWrapperHash === hash) return { file: p.wrapperExe };
+  const tmp = path.join(p.root, `claude-wrapper.${process.pid}.tmp.exe`);
+  try {
+    compile(tmp, { csc, source });
+    try {
+      rename(tmp, p.wrapperExe);
+    } catch (e) {
+      // running chats keep the old exe open
+      if (!isLocked(e) || !fs.existsSync(p.wrapperExe)) throw e;
+      return { file: p.wrapperExe, note: 'restart VS Code to finish updating the Claude launcher' };
+    }
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  config.vscodeWrapperHash = hash;
+  return { file: p.wrapperExe };
+}
+
+// Returns the line for the install output, or null when VS Code with the Claude extension is not here.
+// Updates config (vscodeWrapper, originalVsCodeWrapper, vscodeWrapperHash) only on success.
+export function setupVsCode({ p, platform = process.platform, config, node = process.execPath, csc = cscPath(), compile = compileLauncher, rename = fs.renameSync }) {
+  if (!vscodePresent(p)) return null;
+  const current = readWrapperSetting(p.vscodeSettings);
+  if (!current.ok) return skipped('VS Code settings.json could not be read, so it was left alone');
+  let launcher;
+  try {
+    launcher = placeLauncher({ p, platform, config, node, csc, compile, rename });
+  } catch (e) {
+    return skipped(e.message);
+  }
+  const original = isOurs(current.value, config)
+    ? config.originalVsCodeWrapper ?? null
+    : typeof current.value === 'string' ? current.value : null;
+  fs.writeFileSync(p.wrapperNext, original ?? '');
+  const set = setWrapperSetting(p.vscodeSettings, launcher.file);
+  if (!set.ok) return skipped(`${set.reason}, so it was left alone`);
+  config.vscodeWrapper = launcher.file;
+  config.originalVsCodeWrapper = original;
+  return launcher.note ? `${ON}; ${launcher.note}` : ON;
+}
+
+// Restores the setting and removes the launcher. Returns lines worth telling the user.
+export function teardownVsCode({ p, config }) {
+  const lines = [];
+  if (config.vscodeWrapper) {
+    const r = restoreWrapperSetting(p.vscodeSettings, config.originalVsCodeWrapper ?? null, config.vscodeWrapper);
+    if (!r.ok) lines.push(`VS Code settings.json could not be read; remove "claudeCode.claudeProcessWrapper" from it by hand.`);
+  }
+  for (const file of [p.wrapperNext, p.wrapperScript, p.wrapperExe]) {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (e) {
+      if (file === p.wrapperExe && isLocked(e)) lines.push(`The Claude launcher is still used by open VS Code chats; it was left at ${file} (harmless, it is no longer used).`);
+    }
+  }
+  return lines;
+}
+
+// For show: is capture on, and when did the last VS Code reading arrive.
+export function vscodeStatus(p, config) {
+  const on = !!config.vscodeWrapper && readWrapperSetting(p.vscodeSettings).value === config.vscodeWrapper;
+  let lastTs = null;
+  for (const file of [p.claudeEvents, p.claudeEventsOld]) {
+    lastTs = lastLineTs(file);
+    if (lastTs != null) break;
+  }
+  return { on, lastTs };
+}
+
+function lastLineTs(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const len = Math.min(size, 64 * 1024);
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len);
+    const lines = buf.toString('utf8').split('\n').filter(Boolean).reverse();
+    for (const line of lines) {
+      const m = line.match(/^\{"ts":(\d+),/);
+      if (m) return Number(m[1]);
+    }
+  } catch {
+    // no file
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  return null;
+}

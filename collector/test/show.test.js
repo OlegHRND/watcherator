@@ -50,3 +50,17 @@ test('show names plans that are not supported yet', () => {
   assert.ok(lines.includes('Not supported yet: codex/go (your numbers are not sent)'));
   assert.ok(lines.includes('Watching: no tools found'));
 });
+
+test('show says whether VS Code capture is on and when the last VS Code reading came', () => {
+  const p = setup({ lastTickAt: 1000 });
+  const settings = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-')), 'settings.json');
+  const q = { ...p, vscodeSettings: settings };
+  let lines = run(q, 1000);
+  assert.ok(lines.includes('VS Code capture: off'));
+  writeJson(q.config, { installId: 'id-1', endpoint: 'https://x.test', vscodeWrapper: 'C:\\w\\claude-wrapper.exe' });
+  fs.writeFileSync(settings, '{ // c\n "claudeCode.claudeProcessWrapper": "C:\\\\w\\\\claude-wrapper.exe" }');
+  fs.writeFileSync(q.claudeEvents, '{"ts":1000,"event":{}}\n{"ts":' + (10 * 60000) + ',"event":{}}\n');
+  lines = run(q, 13 * 60000);
+  assert.ok(lines.includes('VS Code capture: on'));
+  assert.ok(lines.includes('Last VS Code reading: 3 minutes ago'));
+});

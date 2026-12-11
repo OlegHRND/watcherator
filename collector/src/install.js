@@ -7,6 +7,7 @@ import { DEFAULT_ENDPOINT } from './constants.js';
 import { readJson, writeJson } from './jsonfile.js';
 import { detectTools } from './detect.js';
 import { scheduleActions, unscheduleActions, applyActions } from './schedule.js';
+import { setupVsCode, teardownVsCode } from './vscode-setup.js';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const isOurs = (statusLine) => typeof statusLine?.command === 'string' && statusLine.command.includes('watcherator');
@@ -68,28 +69,62 @@ export function pickNode(platform, findNode = defaultFindNode) {
   return process.execPath;
 }
 
-export function install({ p, platform = process.platform, run, endpoint = process.env.WATCHERATOR_ENDPOINT || DEFAULT_ENDPOINT, now = Date.now(), pkgRoot = PKG_ROOT, findNode }) {
+export function install({ p, platform = process.platform, run, endpoint = process.env.WATCHERATOR_ENDPOINT || DEFAULT_ENDPOINT, now = Date.now(), pkgRoot = PKG_ROOT, findNode, vscode: vscodeOpts = {} }) {
   const tools = detectTools(p, { platform });
   if (!tools.length) throw new Error('No supported AI tools found. Watcherator works with Claude Code and Codex.');
   fs.mkdirSync(p.root, { recursive: true });
   const config = readJson(p.config, null) ?? { installId: crypto.randomUUID(), installedAt: now, originalStatusLine: null };
   config.endpoint = endpoint;
   const bin = copyApp(p, pkgRoot);
+  const node = pickNode(platform, findNode);
   try {
-    applyActions(scheduleActions({ platform, p, bin, node: pickNode(platform, findNode), now }), run);
+    applyActions(scheduleActions({ platform, p, bin, node, now }), run);
   } catch (e) {
     throw new Error(`could not set up the background task: ${e.message}`);
   }
   if (tools.some((t) => t.tool === 'claude')) {
     config.originalStatusLine = wrapClaudeStatusLine(p, bin, config.originalStatusLine);
   }
+  // Claude in VS Code; a failure here never blocks the rest of the install
+  let vscode = null;
+  if (tools.some((t) => t.tool === 'claude')) {
+    try {
+      vscode = setupVsCode({ p, platform, config, node, ...vscodeOpts });
+    } catch (e) {
+      vscode = `VS Code: skipped (${e.message})`;
+    }
+  }
   writeJson(p.config, config);
-  return { config, tools };
+  return { config, tools, vscode };
 }
 
 export function uninstall({ p, platform = process.platform, run, keepData = false }) {
   const config = readJson(p.config, {});
   restoreClaudeStatusLine(p, config.originalStatusLine ?? null);
+  let lines = [];
+  try {
+    lines = teardownVsCode({ p, config });
+  } catch (e) {
+    lines.push(`VS Code: could not restore the setting (${e.message})`);
+  }
   applyActions(unscheduleActions({ platform, p }), run);
-  if (!keepData) fs.rmSync(p.root, { recursive: true, force: true });
+  if (!keepData) removeRoot(p);
+  return lines;
+}
+
+// A launcher exe still used by open VS Code chats cannot be deleted: remove everything else.
+function removeRoot(p) {
+  try {
+    fs.rmSync(p.root, { recursive: true, force: true });
+    return;
+  } catch {
+    // fall through
+  }
+  for (const name of fs.readdirSync(p.root)) {
+    try {
+      fs.rmSync(path.join(p.root, name), { recursive: true, force: true });
+    } catch {
+      // locked
+    }
+  }
 }

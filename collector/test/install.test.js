@@ -6,6 +6,7 @@ import path from 'node:path';
 import { wrapClaudeStatusLine, restoreClaudeStatusLine, install, uninstall, pickNode } from '../src/install.js';
 import { paths } from '../src/paths.js';
 import { readJson, writeJson } from '../src/jsonfile.js';
+import { parseJsonc } from '../src/vscode.js';
 
 function home({ statusLine } = {}) {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
@@ -109,4 +110,118 @@ test('install run from the installed copy does not delete it', () => {
   install({ p, platform: 'linux', run: () => {}, findNode: () => '/usr/bin/node', pkgRoot: p.app });
   assert.ok(fs.existsSync(path.join(p.app, 'marker')));
   assert.ok(fs.existsSync(path.join(p.app, 'bin', 'watcherator.js')));
+});
+
+// --- VS Code ---
+function vsHome({ settings, extension = true } = {}) {
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
+  const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-appdata-'));
+  const settingsFile = path.join(appData, 'Code', 'User', 'settings.json');
+  const extDir = path.join(h, '.vscode', 'extensions');
+  const p = paths({ WATCHERATOR_USER_HOME: h, WATCHERATOR_VSCODE_SETTINGS: settingsFile, WATCHERATOR_VSCODE_EXT_DIR: extDir });
+  fs.mkdirSync(path.join(p.claudeDir, 'projects'), { recursive: true });
+  writeJson(path.join(p.claudeDir, '.credentials.json'), { claudeAiOauth: { subscriptionType: 'pro' } });
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+  if (settings !== undefined) fs.writeFileSync(settingsFile, settings);
+  if (extension) fs.mkdirSync(path.join(extDir, 'anthropic.claude-code-2.1.341-win32-x64'), { recursive: true });
+  return p;
+}
+const fakeCompile = (calls = []) => (out) => {
+  calls.push(out);
+  fs.writeFileSync(out, 'fake exe');
+};
+const KEY = 'claudeCode.claudeProcessWrapper';
+const vsValue = (p) => parseJsonc(fs.readFileSync(p.vscodeSettings, 'utf8'))[KEY];
+
+test('install on Windows builds the launcher, sets the VS Code setting; uninstall restores', () => {
+  const before = '{\n  // mine\n  "editor.fontSize": 14,\n}\n';
+  const p = vsHome({ settings: before });
+  const calls = [];
+  const r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile(calls) } });
+  assert.equal(r.vscode, 'VS Code: Claude limit readings on (takes effect in new Claude chats)');
+  assert.equal(fs.readFileSync(p.wrapperExe, 'utf8'), 'fake exe');
+  assert.equal(vsValue(p), p.wrapperExe);
+  assert.equal(fs.readFileSync(p.wrapperNext, 'utf8'), '');
+  const config = readJson(p.config, null);
+  assert.equal(config.originalVsCodeWrapper, null);
+  assert.match(config.vscodeWrapperHash, /^[0-9a-f]{64}$/);
+  // reinstall with the same source keeps the exe
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile(calls) } });
+  assert.equal(calls.length, 1);
+  assert.equal(readJson(p.config, null).originalVsCodeWrapper, null);
+
+  const lines = uninstall({ p, platform: 'win32', run: () => {}, keepData: false });
+  assert.equal(fs.readFileSync(p.vscodeSettings, 'utf8'), before);
+  assert.ok(!fs.existsSync(p.wrapperExe));
+  assert.ok(!fs.existsSync(p.root));
+  assert.ok(Array.isArray(lines));
+});
+
+test('install chains an existing VS Code wrapper and uninstall puts it back', () => {
+  const mine = 'D:\\tools\\my-wrapper.exe';
+  const p = vsHome({ settings: JSON.stringify({ [KEY]: mine }, null, 2) });
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  assert.equal(fs.readFileSync(p.wrapperNext, 'utf8'), mine);
+  assert.equal(vsValue(p), p.wrapperExe);
+  // a second install sees our own value and keeps the stored original
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  assert.equal(readJson(p.config, null).originalVsCodeWrapper, mine);
+  assert.equal(fs.readFileSync(p.wrapperNext, 'utf8'), mine);
+  uninstall({ p, platform: 'win32', run: () => {}, keepData: true });
+  assert.equal(vsValue(p), mine);
+  assert.ok(!fs.existsSync(p.wrapperNext));
+  assert.ok(!fs.existsSync(p.wrapperExe));
+});
+
+test('install on Linux writes an executable script with the node shebang', () => {
+  const p = vsHome();
+  const r = install({ p, platform: 'linux', run: () => {}, findNode: () => '/usr/bin/node' });
+  assert.match(r.vscode, /readings on/);
+  const script = fs.readFileSync(p.wrapperScript, 'utf8');
+  assert.ok(script.startsWith('#!/usr/bin/node\n'));
+  assert.ok(script.includes('claude-wrapper.js'));
+  if (process.platform !== 'win32') assert.ok(fs.statSync(p.wrapperScript).mode & 0o100);
+  assert.equal(vsValue(p), p.wrapperScript);
+  uninstall({ p, platform: 'linux', run: () => {}, keepData: true });
+  assert.equal(vsValue(p), undefined);
+  assert.ok(!fs.existsSync(p.wrapperScript));
+});
+
+test('VS Code part: skipped without the extension, without csc, or with unreadable settings; install still works', () => {
+  let p = vsHome({ extension: false });
+  let r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  assert.equal(r.vscode, null);
+  assert.ok(!fs.existsSync(p.vscodeSettings));
+
+  p = vsHome({ settings: '{}' });
+  r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: null } });
+  assert.match(r.vscode, /VS Code: skipped .*csc\.exe/);
+  assert.equal(fs.readFileSync(p.vscodeSettings, 'utf8'), '{}');
+
+  p = vsHome({ settings: '{ "a": ' });
+  r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  assert.match(r.vscode, /VS Code: skipped .*settings\.json/);
+  assert.equal(fs.readFileSync(p.vscodeSettings, 'utf8'), '{ "a": ');
+  assert.ok(fs.existsSync(p.config));
+
+  p = vsHome({ settings: '{}' });
+  r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: () => { throw new Error('boom'); } } });
+  assert.match(r.vscode, /VS Code: skipped .*boom/);
+  assert.ok(fs.existsSync(p.config));
+});
+
+test('a locked launcher: same source is kept, a new source asks for a VS Code restart', () => {
+  const p = vsHome({ settings: '{}' });
+  install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile() } });
+  const locked = () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
+  // same hash: nothing to do even though the file is locked
+  let r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile(), rename: locked } });
+  assert.match(r.vscode, /readings on/);
+  const config = readJson(p.config, null);
+  config.vscodeWrapperHash = 'old';
+  writeJson(p.config, config);
+  r = install({ p, platform: 'win32', run: () => {}, vscode: { csc: 'csc.exe', compile: fakeCompile(), rename: locked } });
+  assert.match(r.vscode, /restart VS Code/);
+  assert.equal(readJson(p.config, null).vscodeWrapperHash, 'old');
+  assert.deepEqual(fs.readdirSync(p.root).filter((n) => n.includes('.tmp')), []);
 });
