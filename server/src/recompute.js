@@ -9,6 +9,7 @@ const SAMPLE_RETENTION_DAYS = 90;
 const PRUNE_BATCH = 2000;
 const HISTORY_DAYS = 90;
 const ALERT_STALE_DAYS = 3;
+const DIRTY_DAYS_PER_RUN = 30;
 
 // Rebuild daily rows for the given days from install_daily (median across installs).
 export async function rebuildDaily(db, days) {
@@ -95,10 +96,20 @@ export async function pruneSamples(db, now) {
     .run();
 }
 
+// Rebuild daily for yesterday, today and the days late samples changed, then clear those dirty days.
+// A day re-marked while this ran keeps its row (its marks changed) and is rebuilt on the next run.
+export async function rebuildChangedDays(db, now) {
+  const today = dayOf(now);
+  const { results: dirty } = await db.prepare('SELECT day, marks FROM dirty_days ORDER BY day DESC LIMIT ?').bind(DIRTY_DAYS_PER_RUN).all();
+  const days = [...new Set([addDays(today, -1), today, ...dirty.map((d) => d.day)])];
+  await rebuildDaily(db, days);
+  const clear = db.prepare('DELETE FROM dirty_days WHERE day = ? AND marks = ?');
+  await runBatch(db, dirty.map((d) => clear.bind(d.day, d.marks)));
+}
+
 // Hourly cron.
 export async function recompute(db, now) {
-  const today = dayOf(now);
-  await rebuildDaily(db, [addDays(today, -1), today]);
+  await rebuildChangedDays(db, now);
   await refreshAlerts(db, now);
   await buildSnapshot(db, now);
   await pruneLimits(db, now);

@@ -65,12 +65,16 @@ export async function refreshInstallDaily(db, keys, ipHash) {
        ip_hash = excluded.ip_hash, input = excluded.input, output = excluded.output, cache_write = excluded.cache_write, cache_read = excluded.cache_read,
        weighted = excluded.weighted, samples = excluded.samples`,
   );
+  const markDirty = db.prepare('INSERT INTO dirty_days (day, marks) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET marks = marks + 1');
   const writes = [];
+  const days = new Set();
   keys.forEach((k, i) => {
     const rows = reads[i].results;
     if (!rows.length) return;
     const m = medians(rows);
+    days.add(k.day);
     writes.push(upsert.bind(k.tool, k.plan_key, k.win, k.model, k.day, k.install_id, ipHash, m.input, m.output, m.cache_write, m.cache_read, m.weighted, rows.length));
   });
+  for (const day of days) writes.push(markDirty.bind(day));
   await runBatch(db, writes);
 }

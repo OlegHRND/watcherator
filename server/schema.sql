@@ -34,6 +34,13 @@ CREATE TABLE IF NOT EXISTS install_daily (
 );
 CREATE INDEX IF NOT EXISTS install_daily_day ON install_daily (day);
 
+-- UTC days whose install_daily rows changed since the cron last rebuilt daily for them (late samples).
+-- marks grows on every change, so the cron only clears a day that did not change while it ran.
+CREATE TABLE IF NOT EXISTS dirty_days (
+  day TEXT PRIMARY KEY,
+  marks INTEGER NOT NULL
+);
+
 -- Median across installs per series and day (only with enough installs to publish).
 CREATE TABLE IF NOT EXISTS daily (
   tool TEXT NOT NULL,

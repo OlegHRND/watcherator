@@ -39,7 +39,7 @@ test('insert computes dominant-model columns and install_daily medians', async (
   assert.equal(row.output, 2500);
 });
 
-test('cron writes daily rows only with 3+ installs from 2+ buckets, for yesterday and today', async () => {
+test('cron writes daily rows only with 3+ installs from 2+ buckets, for yesterday, today and late (dirty) days', async () => {
   const db = createD1();
   for (let i = 0; i < 3; i++) await storeSamples(db, [stored(i, at(0), 1000 * (i + 1)), stored(i, at(1), 500), stored(i, at(5), 500)], i ? 'net1' : 'net0', NOW);
   for (let i = 0; i < 2; i++) await storeSamples(db, [stored(i, at(0), 1000, { plan_key: 'claude/pro' })], `net${i}`, NOW);
@@ -47,6 +47,7 @@ test('cron writes daily rows only with 3+ installs from 2+ buckets, for yesterda
   await recompute(db, NOW);
   const rows = db.rows('SELECT plan_key, day, output, installs, samples FROM daily ORDER BY day');
   assert.deepEqual(rows, [
+    { plan_key: 'claude/max_5x', day: '2026-12-15', output: 500, installs: 3, samples: 3 },
     { plan_key: 'claude/max_5x', day: '2026-12-19', output: 500, installs: 3, samples: 3 },
     { plan_key: 'claude/max_5x', day: '2026-12-20', output: 2000, installs: 3, samples: 3 },
   ]);
@@ -129,4 +130,32 @@ test('cron deletes samples that ended more than 90 days ago', async () => {
   await storeSamples(db, [stored(1, NOW - 91 * DAY, 100), stored(1, NOW - 89 * DAY, 100), stored(1, NOW - DAY, 100)], 'net1', NOW);
   await recompute(db, NOW);
   assert.deepEqual(db.rows('SELECT ended_at FROM samples ORDER BY ended_at').map((r) => r.ended_at), [NOW - 89 * DAY, NOW - DAY]);
+});
+
+test('a late sample for 6 days ago reaches daily after the cron, and its dirty day is cleared', async () => {
+  const db = createD1();
+  for (let i = 0; i < 3; i++) await storeSamples(db, [stored(i, at(0), 1000)], `net${i}`, NOW);
+  await recompute(db, NOW);
+  assert.deepEqual(db.rows('SELECT day FROM daily'), [{ day: '2026-12-20' }]);
+  for (let i = 0; i < 3; i++) await storeSamples(db, [stored(i, at(6), 700)], `net${i}`, NOW + 1000);
+  assert.ok(db.rows('SELECT day FROM dirty_days').some((r) => r.day === '2026-12-14'));
+  await recompute(db, NOW + 3600000);
+  assert.deepEqual(db.rows("SELECT output, installs FROM daily WHERE day = '2026-12-14'"), [{ output: 700, installs: 3 }]);
+  assert.deepEqual(db.rows('SELECT day FROM dirty_days'), []);
+});
+
+test('a day marked dirty while the cron runs is kept for the next run', async () => {
+  const db = createD1();
+  await storeSamples(db, [stored(1, at(6), 700)], 'net1', NOW);
+  const realBatch = db.batch.bind(db);
+  let marked = false;
+  db.batch = async (statements) => {
+    if (!marked && statements.some((s) => /^\s*DELETE FROM daily/.test(s.sql))) {
+      marked = true;
+      await storeSamples(db, [stored(2, at(6), 800)], 'net2', NOW + 5000);
+    }
+    return realBatch(statements);
+  };
+  await recompute(db, NOW + 3600000);
+  assert.deepEqual(db.rows('SELECT day FROM dirty_days'), [{ day: '2026-12-14' }]);
 });

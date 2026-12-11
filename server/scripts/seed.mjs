@@ -36,7 +36,7 @@ await rebuildDaily(db, days);
 const sqlValue = (v) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v).replaceAll("'", "''")}'`);
 const tables = ['samples', 'install_daily', 'daily'];
 const lines = ['DELETE FROM samples;', 'DELETE FROM install_daily;', 'DELETE FROM daily;', 'DELETE FROM alerts;', 'DELETE FROM alert_events;',
-  'DELETE FROM snapshot;', 'DELETE FROM usage;', 'DELETE FROM ip_installs;'];
+  'DELETE FROM snapshot;', 'DELETE FROM usage;', 'DELETE FROM ip_installs;', 'DELETE FROM dirty_days;'];
 for (const table of tables) {
   for (const row of db.rows(`SELECT * FROM ${table}`)) {
     lines.push(`INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(sqlValue).join(', ')});`);
