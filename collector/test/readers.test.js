@@ -79,3 +79,16 @@ test('parseCodexLine computes resetsAt from resets_in_seconds when resets_at is 
     { ts, window: '7d', pct: 1, resetsAt: null },
   ]);
 });
+
+test('parseClaudeEventLine turns a captured rate_limit_event into 5h and 7d readings', async () => {
+  const { parseClaudeEventLine } = await import('../src/claude-reader.js');
+  const event = '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796994600,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.19,"resetsAt":1796994600,"status":"allowed"},"seven_day":{"utilization":0.03,"resetsAt":1797112800,"status":"allowed"}}},"uuid":"u-1","session_id":"s-1"}';
+  assert.deepEqual(parseClaudeEventLine(`{"ts":1765000000000,"event":${event}}`), [
+    { ts: 1765000000000, window: '5h', pct: 19, resetsAt: 1796994600 },
+    { ts: 1765000000000, window: '7d', pct: 3, resetsAt: 1797112800 },
+  ]);
+  assert.equal(parseClaudeEventLine('{"ts":1,"event":{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.57}}}}}')[0].pct, 57);
+  for (const junk of ['', 'nope', '{"ts":1}', '{"ts":1,"event":{"type":"assistant"}}', '{"event":{"type":"rate_limit_event"}}', '{"ts":1,"event":{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":"x"}}}}}']) {
+    assert.deepEqual(parseClaudeEventLine(junk), [], junk);
+  }
+});

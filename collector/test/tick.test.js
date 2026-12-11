@@ -193,3 +193,51 @@ test('a step whose tokens are all from an unknown model is not sent', async () =
   await tick({ p, now, fetchImpl: async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; } });
   assert.deepEqual(posted.map((s) => s.tool), ['codex']);
 });
+
+function vscodeHome(now) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wtr-'));
+  const p = paths({ WATCHERATOR_USER_HOME: home });
+  const t = (min) => now - 60 * 60000 + min * 60000;
+  fs.mkdirSync(path.join(p.claudeDir, 'projects', 'proj'), { recursive: true });
+  writeJson(path.join(p.claudeDir, '.credentials.json'), { claudeAiOauth: { rateLimitTier: 'default_claude_max_5x' } });
+  const msg = (id, min, out) => JSON.stringify({ type: 'assistant', timestamp: new Date(t(min)).toISOString(), message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 5, output_tokens: out, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } });
+  fs.writeFileSync(path.join(p.claudeDir, 'projects', 'proj', 's.jsonl'), [msg('a', 5, 100), msg('b', 15, 4000)].join('\n') + '\n');
+  writeJson(p.config, { installId: '11111111-2222-4333-8444-555555555555', endpoint: 'https://x.test' });
+  return { p, t };
+}
+const rateEvent = (ts, five, seven = 0.03) => JSON.stringify({ ts, event: { type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: { utilization: five, resetsAt: 1796994600 }, seven_day: { utilization: seven, resetsAt: 1797112800 } } }, uuid: 'u' } });
+
+test('VS Code launcher events (18% -> 19% -> 20%) produce a Claude sample', async () => {
+  const now = Date.now();
+  const { p, t } = vscodeHome(now);
+  fs.mkdirSync(p.root, { recursive: true });
+  // a stale lower value from another chat between the two crossings is ignored
+  fs.writeFileSync(p.claudeEvents, [rateEvent(t(0), 0.18), rateEvent(t(10), 0.19), rateEvent(t(12), 0.18), rateEvent(t(11), 0.19), rateEvent(t(30), 0.2)].join('\n') + '\n');
+  const posted = [];
+  await tick({ p, now, fetchImpl: async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; } });
+  assert.equal(posted.length, 1);
+  assert.deepEqual([posted[0].tool, posted[0].window, posted[0].pct_from, posted[0].pct_to], ['claude', '5h', 19, 20]);
+  assert.equal(posted[0].tokens['claude-opus-5-5'].output, 4000);
+  assert.equal(posted[0].ended_at, t(30));
+});
+
+test('claude-events.jsonl is rotated once fully read and over the limit', async () => {
+  const now = Date.now();
+  const { p, t } = vscodeHome(now);
+  fs.mkdirSync(p.root, { recursive: true });
+  fs.writeFileSync(p.claudeEventsOld, 'older\n');
+  fs.writeFileSync(p.claudeEvents, [rateEvent(t(0), 0.18), rateEvent(t(10), 0.19)].join('\n') + '\n');
+  const fetchImpl = async () => ({ ok: true, status: 200 });
+  await tick({ p, now, fetchImpl, rotateBytes: 100 });
+  assert.ok(!fs.existsSync(p.claudeEvents));
+  assert.ok(fs.readFileSync(p.claudeEventsOld, 'utf8').includes('"utilization":0.19'));
+  const state = JSON.parse(fs.readFileSync(p.state, 'utf8'));
+  assert.equal(state.files[p.claudeEvents].offset, 0);
+  // a launcher recreates the file; the next tick reads it from the start and makes the 19 -> 20 sample
+  fs.writeFileSync(p.claudeEvents, rateEvent(t(30), 0.2) + '\n');
+  const posted = [];
+  await tick({ p, now: now + 1000, fetchImpl: async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; } });
+  assert.deepEqual(posted.map((s) => [s.pct_from, s.pct_to]), [[19, 20]]);
+  // under the limit: kept
+  assert.ok(fs.existsSync(p.claudeEvents));
+});

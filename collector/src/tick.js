@@ -4,16 +4,50 @@ import { KEEP_MS, VERSION } from './constants.js';
 import { readJson, writeJson, appendJsonl, logLine } from './jsonfile.js';
 import { detectTools } from './detect.js';
 import { readNewLines, listJsonl } from './tail.js';
-import { parseClaudeLine, parseReadingLine } from './claude-reader.js';
+import { parseClaudeLine, parseReadingLine, parseClaudeEventLine } from './claude-reader.js';
 import { parseCodexLine } from './codex-reader.js';
-import { mergeEvents, prune, levelOf, levelChanged } from './store.js';
+import { mergeEvents, prune, levelOf, levelChanged, isStaleDrop } from './store.js';
 import { buildSamples } from './sampler.js';
 import { flush } from './sender.js';
 import { isSupportedPlan, modelFits } from './supported.js';
 
 const LOCK_MAX_AGE_MS = 10 * 60 * 1000;
+export const EVENTS_ROTATE_BYTES = 5 * 1024 * 1024;
 
-function ingestClaude(p, state, data, now, seen) {
+// Readings the VS Code launcher captured. Each running chat writes its own events, so a lower level in
+// the same window is another chat's stale value: skipped like in the status line.
+function ingestClaudeEvents(p, state, data, rotateBytes) {
+  const entry = state.files[p.claudeEvents] ?? { offset: 0, last: {} };
+  const take = (lines) => {
+    for (const line of lines) {
+      for (const r of parseClaudeEventLine(line)) {
+        const level = levelOf(r.pct);
+        const prev = entry.last[r.window];
+        if (!levelChanged(prev, level, r.resetsAt)) continue;
+        if (prev && isStaleDrop(prev.level, prev.resetsAt, level, r.resetsAt)) continue;
+        entry.last[r.window] = { level, resetsAt: r.resetsAt };
+        data.readings.push(r);
+      }
+    }
+  };
+  const read = readNewLines(p.claudeEvents, entry.offset);
+  take(read.lines);
+  entry.offset = read.offset;
+  // keep the file small: once fully read and over the limit, move it aside (a locked file waits for the next tick)
+  try {
+    if (entry.offset >= rotateBytes && fs.statSync(p.claudeEvents).size === entry.offset) {
+      fs.renameSync(p.claudeEvents, p.claudeEventsOld);
+      // a line a launcher appended between the check and the rename
+      take(readNewLines(p.claudeEventsOld, entry.offset).lines);
+      entry.offset = 0;
+    }
+  } catch {
+    // try again next tick
+  }
+  state.files[p.claudeEvents] = entry;
+}
+
+function ingestClaude(p, state, data, now, seen, rotateBytes) {
   const incoming = [];
   for (const file of listJsonl(path.join(p.claudeDir, 'projects'), { since: now - KEEP_MS })) {
     seen.add(file);
@@ -32,6 +66,7 @@ function ingestClaude(p, state, data, now, seen) {
     const r = parseReadingLine(line);
     if (r) data.readings.push(r);
   }
+  ingestClaudeEvents(p, state, data, rotateBytes);
 }
 
 function ingestCodex(p, state, data, now, seen) {
@@ -102,7 +137,7 @@ function toPayload(config, tool, planKey, window, s) {
   };
 }
 
-export async function tick({ p, now = Date.now(), fetchImpl = fetch }) {
+export async function tick({ p, now = Date.now(), fetchImpl = fetch, rotateBytes = EVENTS_ROTATE_BYTES }) {
   const config = readJson(p.config, null);
   if (!config) throw new Error('Watcherator is not installed. Run: npx watcherator install');
   fs.mkdirSync(p.root, { recursive: true });
@@ -116,7 +151,7 @@ export async function tick({ p, now = Date.now(), fetchImpl = fetch }) {
       if (!isSupportedPlan(planKey)) continue;
       scanned.push(tool === 'claude' ? path.join(p.claudeDir, 'projects') : path.join(p.codexDir, 'sessions'));
       const data = (state.data[tool] ??= { events: [], readings: [] });
-      if (tool === 'claude') ingestClaude(p, state, data, now, seen);
+      if (tool === 'claude') ingestClaude(p, state, data, now, seen, rotateBytes);
       else ingestCodex(p, state, data, now, seen);
       data.events = prune(data.events, now);
       data.readings = prune(data.readings, now);

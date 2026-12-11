@@ -32,3 +32,28 @@ export function parseReadingLine(line) {
   }
   return null;
 }
+
+const EVENT_WINDOWS = [
+  ['five_hour', '5h'],
+  ['seven_day', '7d'],
+];
+
+// A line of claude-events.jsonl ({ts, event}) written by the VS Code launcher: readings of both windows.
+export function parseClaudeEventLine(line) {
+  let o;
+  try {
+    o = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  const windows = o?.event?.type === 'rate_limit_event' ? o.event.rate_limit_info?.unifiedWindows : null;
+  if (!windows || !Number.isFinite(o.ts)) return [];
+  const out = [];
+  for (const [key, window] of EVENT_WINDOWS) {
+    const u = windows[key]?.utilization;
+    if (typeof u !== 'number' || !Number.isFinite(u)) continue;
+    // utilization is a fraction; rounding drops float noise (0.29 * 100 = 28.999999999999996)
+    out.push({ ts: o.ts, window, pct: Math.round(u * 10000) / 100, resetsAt: windows[key].resetsAt ?? null });
+  }
+  return out;
+}
