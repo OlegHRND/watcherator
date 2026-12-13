@@ -32,7 +32,7 @@ test('the side-effects text says what changes and how to turn it off', () => {
 - Claude can't read your VS Code terminal output
 - you can't delete old chat sessions
 - closing VS Code ends chats abruptly
-These are the extension's own rules for any process wrapper. Turn it off any time with: npx watcherator vscode off`);
+These are the extension's own rules for any process wrapper. Turn it off any time with: npx github:OlegHRND/watcherator vscode off`);
   assert.ok(HELP.includes('install --vscode'));
   assert.ok(HELP.includes('vscode off'));
   assert.ok(HELP.includes(DISCLOSURE));
@@ -42,7 +42,7 @@ test('plain install never turns VS Code capture on', async () => {
   const r = await runCli(['install'], { vscode: HINT });
   assert.equal(r.calls[0].enableVsCode, false);
   assert.ok(!r.out.includes('Turning this on'));
-  assert.ok(r.lines.includes("Claude in VS Code: run 'npx watcherator install --vscode' to also measure it (see the side effects first)"));
+  assert.ok(r.lines.includes("Claude in VS Code: run 'npx github:OlegHRND/watcherator install --vscode' to also measure it (see the side effects first)"));
 });
 
 test('install --vscode without a terminal and without --yes shows the side effects and does not turn it on', async () => {
@@ -50,7 +50,7 @@ test('install --vscode without a terminal and without --yes shows the side effec
   assert.ok(r.out.includes(DISCLOSURE));
   assert.deepEqual(r.asked, []);
   assert.equal(r.calls[0].enableVsCode, false);
-  assert.match(r.out, /npx watcherator install --vscode --yes/);
+  assert.match(r.out, /npx github:OlegHRND\/watcherator install --vscode --yes/);
 });
 
 test('install --vscode --yes turns it on after showing the side effects', async () => {

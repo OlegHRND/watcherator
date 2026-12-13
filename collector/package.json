@@ -1,6 +1,7 @@
 {
   "name": "watcherator",
   "version": "0.1.0",
+  "private": true,
   "description": "Measures how many tokens 1% of your AI subscription limit buys and reports it anonymously to the community.",
   "type": "module",
   "bin": {

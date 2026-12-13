@@ -16,8 +16,8 @@ export const DISCLOSURE = `Turning this on changes how the Claude extension beha
 - Claude can't read your VS Code terminal output
 - you can't delete old chat sessions
 - closing VS Code ends chats abruptly
-These are the extension's own rules for any process wrapper. Turn it off any time with: npx watcherator vscode off`;
-export const HINT = "Claude in VS Code: run 'npx watcherator install --vscode' to also measure it (see the side effects first)";
+These are the extension's own rules for any process wrapper. Turn it off any time with: npx github:OlegHRND/watcherator vscode off`;
+export const HINT = "Claude in VS Code: run 'npx github:OlegHRND/watcherator install --vscode' to also measure it (see the side effects first)";
 export const NOT_FOUND = skipped('VS Code with the Claude extension was not found');
 export const CANNOT_RUN = 'the launcher could not run on this PC (maybe blocked by security software)';
 const isLocked = (e) => ['EBUSY', 'EPERM', 'EACCES'].includes(e?.code);
@@ -208,7 +208,7 @@ export function setupVsCode({ p, platform = process.platform, config, node = pro
 // spelling and even when config.json is gone, then deletes the launcher files. When settings.json cannot be
 // read or edited, nothing is deleted and the user is told how to fix it by hand (ok: false); config is then
 // left as it was. On success the VS Code fields are removed from config. again: the command to run afterwards.
-export function teardownVsCode({ p, config, again = 'npx watcherator vscode off' }) {
+export function teardownVsCode({ p, config, again = 'npx github:OlegHRND/watcherator vscode off' }) {
   const lines = [];
   const files = [p.wrapperNext, p.wrapperScript, p.wrapperExe];
   const current = readWrapperSetting(p.vscodeSettings);
@@ -243,7 +243,7 @@ export function checkVsCode({ p, config, now = Date.now(), smoke = smokeTest, lo
   cleanOldLaunchers(p);
   if (!config.vscodeWrapper) return { changed: false };
   if (smoke(config.vscodeWrapper).ok || smoke(config.vscodeWrapper).ok) return { changed: false };
-  const r = teardownVsCode({ p, config, again: 'npx watcherator vscode off' });
+  const r = teardownVsCode({ p, config, again: 'npx github:OlegHRND/watcherator vscode off' });
   if (!r.ok) {
     log(`VS Code launcher could not run; ${r.lines.join(' ')}`);
     return { changed: false };

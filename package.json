@@ -1,0 +1,25 @@
+{
+  "name": "watcherator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Measures how many tokens 1% of your AI subscription limit buys and reports it anonymously to the community.",
+  "type": "module",
+  "bin": {
+    "watcherator": "collector/bin/watcherator.js"
+  },
+  "files": [
+    "collector/bin",
+    "collector/src",
+    "collector/package.json",
+    "collector/LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.1"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OlegHRND/watcherator.git"
+  },
+  "homepage": "https://watcherator.watcherator-server.workers.dev"
+}

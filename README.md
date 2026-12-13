@@ -9,14 +9,14 @@ Watcherator is a small collector for **Claude Code** and **Codex** users. Each t
 ## Join in
 
 ```
-npx watcherator install
+npx github:OlegHRND/watcherator install
 ```
 
 It needs Node.js 20.1 or newer, and works on Windows, macOS and Linux.
 
 ```
-npx watcherator show        # what is set up, and exactly what was sent
-npx watcherator uninstall   # remove everything
+npx github:OlegHRND/watcherator show        # what is set up, and exactly what was sent
+npx github:OlegHRND/watcherator uninstall   # remove everything
 ```
 
 ## What install changes on your computer
@@ -33,7 +33,7 @@ The collector is installed for your user account, not per project. Plan limits a
 The Claude extension for VS Code has no status line, so its usage is not measured by default. To measure it too, run:
 
 ```
-npx watcherator install --vscode
+npx github:OlegHRND/watcherator install --vscode
 ```
 
 This sets VS Code's `claudeCode.claudeProcessWrapper` to a tiny launcher. The launcher passes everything through unchanged and only notes the limit percentage. While it is on, the extension's own rules for process wrappers apply:
@@ -43,7 +43,7 @@ This sets VS Code's `claudeCode.claudeProcessWrapper` to a tiny launcher. The la
 - you can't delete old chat sessions;
 - closing VS Code ends chats abruptly.
 
-To turn it off at any time, run `npx watcherator vscode off`. If the launcher ever stops working (for example, if security software blocks it), the collector turns the setting off by itself.
+To turn it off at any time, run `npx github:OlegHRND/watcherator vscode off`. If the launcher ever stops working (for example, if security software blocks it), the collector turns the setting off by itself.
 
 ## What is sent
 
@@ -71,13 +71,13 @@ See the [About page](https://watcherator.watcherator-server.workers.dev/about). 
 ## Remove it
 
 ```
-npx watcherator uninstall
+npx github:OlegHRND/watcherator uninstall
 ```
 
 This removes the background task, puts your status line and VS Code setting back, and deletes `~/.watcherator`.
 
 ## Repository layout
 
-- `collector/`: the collector published to npm as `watcherator`. It has no dependencies. Run its tests with `cd collector && node --test`.
+- `collector/`: the collector. It is installed straight from this repo (`npx github:OlegHRND/watcherator`), not from the npm registry. It has no dependencies. Run its tests with `cd collector && node --test`.
 - `server/`: the public site, a Cloudflare Worker with a D1 database. Run its tests with `cd server && npm install && node --test`.
 - `docs/`: the design spec and the build plan.

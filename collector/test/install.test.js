@@ -349,7 +349,7 @@ test('plain install leaves VS Code alone and prints the hint; a later plain inst
   const before = '{"a": 1}';
   const p = vsHome({ settings: before });
   let r = install({ p, platform: 'win32', run: () => {}, vscode: { smoke: okSmoke, csc: 'csc.exe', compile: fakeCompile() } });
-  assert.equal(r.vscode, "Claude in VS Code: run 'npx watcherator install --vscode' to also measure it (see the side effects first)");
+  assert.equal(r.vscode, "Claude in VS Code: run 'npx github:OlegHRND/watcherator install --vscode' to also measure it (see the side effects first)");
   assert.equal(fs.readFileSync(p.vscodeSettings, 'utf8'), before);
   assert.ok(!fs.existsSync(p.wrapperExe));
   // without VS Code and the extension: no hint

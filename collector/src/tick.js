@@ -140,7 +140,7 @@ function toPayload(config, tool, planKey, window, s) {
 
 export async function tick({ p, now = Date.now(), fetchImpl = fetch, rotateBytes = EVENTS_ROTATE_BYTES, smoke = smokeTest }) {
   const config = readJson(p.config, null);
-  if (!config) throw new Error('Watcherator is not installed. Run: npx watcherator install');
+  if (!config) throw new Error('Watcherator is not installed. Run: npx github:OlegHRND/watcherator install');
   fs.mkdirSync(p.root, { recursive: true });
   if (!acquireLock(p)) return { skipped: true, queued: 0, sent: 0 };
   try {

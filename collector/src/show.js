@@ -7,7 +7,7 @@ const STALE_MIN = 30;
 
 export function show({ p, out = console.log, now = Date.now() }) {
   const config = readJson(p.config, null);
-  if (!config) return out('Watcherator is not installed. Run: npx watcherator install');
+  if (!config) return out('Watcherator is not installed. Run: npx github:OlegHRND/watcherator install');
   out(`Install ID (random, not linked to you): ${config.installId}`);
   out(`Sends to: ${process.env.WATCHERATOR_ENDPOINT || config.endpoint}`);
   for (const line of describeTools(detectTools(p))) out(line);
@@ -15,10 +15,10 @@ export function show({ p, out = console.log, now = Date.now() }) {
   if (typeof lastTickAt === 'number') {
     const minutes = Math.max(0, Math.floor((now - lastTickAt) / 60000));
     out(`Last background run: ${minutes} minutes ago`);
-    if (minutes > STALE_MIN) out(`Warning: the background task has not run for over ${STALE_MIN} minutes. Try: npx watcherator install`);
+    if (minutes > STALE_MIN) out(`Warning: the background task has not run for over ${STALE_MIN} minutes. Try: npx github:OlegHRND/watcherator install`);
   } else {
     out('Last background run: never');
-    out('Warning: the background task has never run. Try: npx watcherator install');
+    out('Warning: the background task has never run. Try: npx github:OlegHRND/watcherator install');
   }
   const vs = vscodeStatus(p, config);
   out(`VS Code capture: ${vs.on ? 'on' : config.vscodeAutoOff ? `off (turned off automatically: ${CANNOT_RUN})` : 'off'}`);

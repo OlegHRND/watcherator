@@ -36,7 +36,7 @@ async function confirmVsCode({ rest, out, isTTY, ask }) {
   out(DISCLOSURE);
   if (rest.includes('--yes')) return true;
   if (!isTTY) {
-    out('VS Code capture was not turned on. To turn it on, run: npx watcherator install --vscode --yes');
+    out('VS Code capture was not turned on. To turn it on, run: npx github:OlegHRND/watcherator install --vscode --yes');
     return false;
   }
   const answer = String((await ask('Turn it on? Type "yes" to confirm: ')) ?? '').trim().toLowerCase();
@@ -57,7 +57,7 @@ export async function main(args, { p = paths(), out = console.log, isTTY = !!pro
       const r = await tickImpl({ p }).catch((e) => ({ error: e.message }));
       if (r.error) out(`First pass failed (will retry in 5 minutes): ${r.error}`);
       else out(`First pass: ${r.queued} samples found, ${r.sent} sent.`);
-      out('See what is sent any time with: npx watcherator show');
+      out('See what is sent any time with: npx github:OlegHRND/watcherator show');
       return;
     }
     case 'vscode': {

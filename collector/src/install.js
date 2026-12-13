@@ -119,9 +119,9 @@ export function uninstall({ p, platform = process.platform, run, keepData = fals
   restoreClaudeStatusLine(p, config?.originalStatusLine ?? null);
   let vscode;
   try {
-    vscode = teardownVsCode({ p, config: config ?? {}, again: 'npx watcherator uninstall' });
+    vscode = teardownVsCode({ p, config: config ?? {}, again: 'npx github:OlegHRND/watcherator uninstall' });
   } catch (e) {
-    vscode = { ok: false, lines: [`VS Code: could not restore the setting (${e.message}); run npx watcherator uninstall again`] };
+    vscode = { ok: false, lines: [`VS Code: could not restore the setting (${e.message}); run npx github:OlegHRND/watcherator uninstall again`] };
   }
   applyActions(unscheduleActions({ platform, p }), run);
   // the launcher must stay while the VS Code setting may still point to it

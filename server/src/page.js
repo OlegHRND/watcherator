@@ -74,7 +74,7 @@ export function renderPage(summary) {
     'Watcherator: how big are AI subscription limits?',
     `${banner}<main><h1>Watcherator</h1>
 <p class="muted">How many tokens 1% of each AI subscription limit buys, measured by the community. Updated hourly · ${esc(summary.generated_at)}</p>
-<p>Join in: <code>npx watcherator install</code> · <a href="/about">How it's measured</a> · <a href="/about#install">What install changes</a>${sourceLink()} · <a href="/api/summary.json">JSON</a> · <a href="/feed.xml">RSS</a></p>
+<p>Join in: <code>npx github:OlegHRND/watcherator install</code> · <a href="/about">How it's measured</a> · <a href="/about#install">What install changes</a>${sourceLink()} · <a href="/api/summary.json">JSON</a> · <a href="/feed.xml">RSS</a></p>
 <div class="grid">${cards}</div></main>`,
   );
 }
@@ -93,19 +93,19 @@ export function renderAbout() {
 <p>The site first takes each install's own median for the day, then the median across installs, so one heavy or dishonest reporter cannot move the number. A day is shown only when at least 3 installs on at least 2 different networks reported it, and a model disappears from the page after 7 days without data.</p>
 <p>To compare over time, each sample gets one weight score: output tokens count fully, input 0.2×, cache writes 0.25×, cache reads 0.02× (API price ratios). A red banner appears when the last 3 days differ from the 14 days before by more than 15%, with at least 5 reporters on 5 different networks on each side.</p>
 <p><strong>Known bias:</strong> using the same subscription in a browser or phone while coding makes one percent look smaller than it is. The medians soften this, but they cannot remove it.</p>
-<p><strong>Privacy:</strong> only token counts, model names, plan name, limit window, times, the collector version and a random install ID are sent. No prompts, files, project names, emails or keys. Plans and model names the site does not know yet are never sent. Run <code>npx watcherator show</code> to see exactly what was sent.</p>
+<p><strong>Privacy:</strong> only token counts, model names, plan name, limit window, times, the collector version and a random install ID are sent. No prompts, files, project names, emails or keys. Plans and model names the site does not know yet are never sent. Run <code>npx github:OlegHRND/watcherator show</code> to see exactly what was sent.</p>
 <p>The server also stores a salted hash of the network a sample came from (the IPv4 address, or the IPv6 /64 prefix). It is used only for rate limits and to require several different networks before a card or an alert appears. The raw IP address is never stored.</p>
 <h2 id="install">What install changes on your computer</h2>
-<p><code>npx watcherator install</code> sets up a small collector for your user account (not per project: plan limits are account-wide, so it watches all your Claude Code and Codex use). It:</p>
+<p><code>npx github:OlegHRND/watcherator install</code> sets up a small collector for your user account (not per project: plan limits are account-wide, so it watches all your Claude Code and Codex use). It:</p>
 <ul>
 <li>copies itself to <code>~/.watcherator</code> and keeps its data there;</li>
 <li>adds a background task that runs every 5 minutes (Windows Task Scheduler, macOS launchd or a Linux systemd user timer);</li>
 <li>points Claude Code's status line (<code>statusLine</code> in <code>~/.claude/settings.json</code>) at the collector, which reads the limit percentage and then runs your previous status line unchanged. A backup of the file is kept;</li>
 <li>reads, but never changes, Claude Code and Codex logs and the plan name in their login files (never the keys).</li>
 </ul>
-<p>Optional, only with <code>npx watcherator install --vscode</code>: it also sets <code>claudeCode.claudeProcessWrapper</code> in VS Code so Claude chats in VS Code are measured too. While that is on, the Claude extension's own rules for process wrappers apply: new chats start in "default" permission mode, Claude can't read your VS Code terminal, you can't delete old chats, and closing VS Code ends chats abruptly. Turn it off with <code>npx watcherator vscode off</code>.</p>
+<p>Optional, only with <code>npx github:OlegHRND/watcherator install --vscode</code>: it also sets <code>claudeCode.claudeProcessWrapper</code> in VS Code so Claude chats in VS Code are measured too. While that is on, the Claude extension's own rules for process wrappers apply: new chats start in "default" permission mode, Claude can't read your VS Code terminal, you can't delete old chats, and closing VS Code ends chats abruptly. Turn it off with <code>npx github:OlegHRND/watcherator vscode off</code>.</p>
 <h2 id="remove">How to remove it</h2>
-<p><code>npx watcherator uninstall</code> removes the background task, puts your status line and VS Code setting back, and deletes <code>~/.watcherator</code>. <code>npx watcherator show</code> shows what is set up and exactly what was sent.</p>
+<p><code>npx github:OlegHRND/watcherator uninstall</code> removes the background task, puts your status line and VS Code setting back, and deletes <code>~/.watcherator</code>. <code>npx github:OlegHRND/watcherator show</code> shows what is set up and exactly what was sent.</p>
 <p>The random install ID never changes, so your samples can be linked to each other, but not to you.${sourceLink() ? ` The collector is open source${sourceLink()}.` : ''}</p>
 <p><a href="/">← Back</a></p></main>`,
   );

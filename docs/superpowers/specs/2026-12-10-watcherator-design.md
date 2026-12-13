@@ -75,12 +75,12 @@ docs/        method page source + this spec
 ### Collector (on each PC)
 
 Commands:
-- `npx watcherator install` — detects tools, reads plan labels, creates a random install ID
+- `npx github:OlegHRND/watcherator install` — detects tools, reads plan labels, creates a random install ID
   (`~/.watcherator/config.json`), wraps the Claude status line, registers a background task every 5 minutes
   (Windows Task Scheduler from an XML task that also runs on battery / macOS launchd / Linux systemd user unit).
 - `watcherator tick` — one pass, run by the background task every 5 minutes: read new log lines, update percentage readings,
   build samples, send queued samples.
-- `npx watcherator install --vscode` — the same, and also turns on Claude in VS Code capture (opt-in, see below).
+- `npx github:OlegHRND/watcherator install --vscode` — the same, and also turns on Claude in VS Code capture (opt-in, see below).
 - `watcherator vscode off` — turns Claude in VS Code capture off again.
 - `watcherator show` — prints exactly what was sent and what is queued.
 - `watcherator uninstall` — restores the original status line command, turns VS Code capture off, removes the
@@ -95,7 +95,7 @@ Units:
 - **Claude in VS Code** (`claude-wrapper`, `vscode`, `vscode-setup`): the VS Code extension never runs the
   status line, so Watcherator can put a launcher in its user setting `claudeCode.claudeProcessWrapper`. This is
   **opt-in**: a plain `install` never touches VS Code and only prints one hint line ("Claude in VS Code: run
-  'npx watcherator install --vscode' to also measure it (see the side effects first)") when VS Code's user
+  'npx github:OlegHRND/watcherator install --vscode' to also measure it (see the side effects first)") when VS Code's user
   settings folder and an `anthropic.claude-code-*` extension exist. `install --vscode` first prints the side
   effects and needs a typed "yes" (interactive terminal) or `--yes`. The side effects are the extension's own
   rules for any process wrapper, not ours:
