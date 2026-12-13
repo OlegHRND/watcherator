@@ -39,18 +39,20 @@ test('insert computes dominant-model columns and install_daily medians', async (
   assert.equal(row.output, 2500);
 });
 
-test('cron writes daily rows only with 3+ installs from 2+ buckets, for yesterday, today and late (dirty) days', async () => {
+test('cron writes daily rows for every series with data, for yesterday, today and late (dirty) days', async () => {
   const db = createD1();
   for (let i = 0; i < 3; i++) await storeSamples(db, [stored(i, at(0), 1000 * (i + 1)), stored(i, at(1), 500), stored(i, at(5), 500)], i ? 'net1' : 'net0', NOW);
   for (let i = 0; i < 2; i++) await storeSamples(db, [stored(i, at(0), 1000, { plan_key: 'claude/pro' })], `net${i}`, NOW);
   for (let i = 0; i < 4; i++) await storeSamples(db, [stored(i, at(0), 1000, { plan_key: 'claude/team' })], 'office', NOW);
   await recompute(db, NOW);
   const rows = db.rows('SELECT plan_key, day, output, installs, samples FROM daily ORDER BY day');
-  assert.deepEqual(rows, [
+  assert.deepEqual(rows.filter((r) => r.plan_key === 'claude/max_5x'), [
     { plan_key: 'claude/max_5x', day: '2026-12-15', output: 500, installs: 3, samples: 3 },
     { plan_key: 'claude/max_5x', day: '2026-12-19', output: 500, installs: 3, samples: 3 },
     { plan_key: 'claude/max_5x', day: '2026-12-20', output: 2000, installs: 3, samples: 3 },
   ]);
+  // fewer installs or one network: still shown
+  assert.ok(rows.some((r) => r.plan_key === 'claude/team' && r.installs === 1), 'a single reporter on one network is shown');
 });
 
 test('alert raised with 5+5 installs, not with 4, and logged once in alert_events', async () => {

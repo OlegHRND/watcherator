@@ -70,7 +70,7 @@ See the [About page](https://watcherator.watcherator-server.workers.dev/about). 
 
 - a 1% step is dropped when visible use paused for over 15 minutes inside it, or when it holds less than half the install's usual tokens (use on claude.ai, the apps or another computer moves the limit too);
 - each install's daily median is taken first, then the median across installs;
-- a card appears once 3 installs on 2 networks report;
+- every model with data gets a card; with fewer than 3 reporters it is labelled "early data";
 - an alert appears when the last 3 days differ from the 14 days before by more than 15%, with 5 reporters on 5 networks on each side.
 
 ## Remove it

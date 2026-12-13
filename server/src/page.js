@@ -1,5 +1,8 @@
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// below this many reporters a card is labelled early data
+export const EARLY_BELOW = 3;
+
 export const TOOL_NAMES = { claude: 'Claude', codex: 'Codex' };
 export const WINDOW_NAMES = { '5h': '5-hour limit', '7d': 'weekly limit' };
 
@@ -38,7 +41,7 @@ body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#0f1115;color:#e8e8e
 main{max-width:1100px;margin:0 auto;padding:24px}
 a{color:#8ab4ff}
 h1{margin:0 0 4px}
-.muted{color:#9aa0a6;font-size:14px}
+.muted{color:#9aa0a6;font-size:14px}.early{color:#f0b429}
 .banner{background:#c62828;color:#fff;padding:16px 24px;font-size:20px;font-weight:700}
 .banner p{margin:4px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px;margin-top:24px}
@@ -58,7 +61,7 @@ function modelBlock(m) {
   return `<div class="model"><div class="muted">${esc(m.model)}</div>
 <div class="big">1% ≈ ${fmt(l.output)} output tokens</div>
 <div class="muted">+ ${fmt(l.input)} input · ${fmt(l.cache_write)} cache write · ${fmt(l.cache_read)} cache read</div>
-<div class="muted">${esc(l.installs)} reporters on ${esc(l.day)}</div>${sparkline(m.history)}</div>`;
+<div class="muted">${esc(l.installs)} ${l.installs === 1 ? 'reporter' : 'reporters'} on ${esc(l.day)}${l.installs < EARLY_BELOW ? ' · <span class="early">early data: few reporters, not verified yet</span>' : ''}</div>${sparkline(m.history)}</div>`;
 }
 
 export function renderPage(summary) {
@@ -90,7 +93,7 @@ export function renderAbout() {
     `<main><h1>How it's measured</h1>
 <p>Claude Code and Codex record every message's token counts on your computer and report how much of your plan's 5-hour and weekly limit you have used. Each time that number goes up by exactly one percent, the collector adds up the tokens spent since the previous one-percent step, split by model and type (input, output, cache write, cache read), and sends that sample anonymously.</p>
 <p>Samples are dropped when the limit window resets mid-way, when the percentage jumps by two or more, and when almost no tokens were used locally (the percentage was probably used on another device). Use the collector cannot see (claude.ai, the desktop and phone apps, another computer) moves the limit too, so a step is also dropped when visible use paused for over 15 minutes inside it, or when it holds less than half of what that install usually needs for 1% of the same model.</p>
-<p>The site first takes each install's own median for the day, then the median across installs, so one heavy or dishonest reporter cannot move the number. A day is shown only when at least 3 installs on at least 2 different networks reported it, and a model disappears from the page after 7 days without data.</p>
+<p>The site first takes each install's own median for the day, then the median across installs, so one heavy or dishonest reporter cannot move the number. Every day with data is shown. While fewer than 3 installs reported a day, its card says "early data": one person's numbers can be off (a heavy day, use the collector could not see), so treat them as a first look. A model disappears from the page after 7 days without data.</p>
 <p>To compare over time, each sample gets one weight score: output tokens count fully, input 0.2×, cache writes 0.25×, cache reads 0.02× (API price ratios). A red banner appears when the last 3 days differ from the 14 days before by more than 15%, with at least 5 reporters on 5 different networks on each side.</p>
 <p><strong>Known bias:</strong> using the same subscription in a browser or phone while coding makes one percent look smaller than it is. The medians soften this, but they cannot remove it.</p>
 <p><strong>Privacy:</strong> only token counts, model names, plan name, limit window, times, the collector version and a random install ID are sent. No prompts, files, project names, emails or keys. Plans and model names the site does not know yet are never sent. Run <code>npx github:OlegHRND/watcherator show</code> to see exactly what was sent.</p>

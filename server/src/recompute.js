@@ -3,8 +3,9 @@ import { alertPeriods, detectAlerts } from './alerts.js';
 import { buildSummary } from './summary.js';
 import { runBatch, writeSnapshot } from './db.js';
 
-export const MIN_INSTALLS_FOR_CARD = 3;
-export const MIN_BUCKETS_FOR_CARD = 2;
+// Every day with data is shown; a card with fewer than EARLY_BELOW reporters is labelled early data (page.js).
+export const MIN_INSTALLS_FOR_CARD = 1;
+export const MIN_BUCKETS_FOR_CARD = 1;
 const SAMPLE_RETENTION_DAYS = 90;
 const PRUNE_BATCH = 2000;
 const HISTORY_DAYS = 90;

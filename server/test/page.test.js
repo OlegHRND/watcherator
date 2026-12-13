@@ -68,3 +68,11 @@ test('about page explains the collector version and the salted network hash', ()
   assert.match(about, /IPv6 \/64/);
   assert.match(about, /raw IP address is never stored/);
 });
+
+test('a card with fewer than 3 reporters is shown, labelled early data', () => {
+  const few = renderPage(buildSummary([d('2026-12-10', 90, { installs: 1 })], [], NOW));
+  assert.match(few, /1 reporter on 2026-12-10 · <span class="early">early data/);
+  const many = renderPage(buildSummary([d('2026-12-10', 90)], [], NOW));
+  assert.match(many, /7 reporters on 2026-12-10/);
+  assert.doesNotMatch(many, /early data/);
+});
