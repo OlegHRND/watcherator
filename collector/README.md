@@ -45,6 +45,10 @@ This sets VS Code's `claudeCode.claudeProcessWrapper` to a tiny launcher. The la
 
 To turn it off at any time, run `npx github:OlegHRND/watcherator vscode off`. If the launcher ever stops working (for example, if security software blocks it), the collector turns the setting off by itself.
 
+### Your own programs that run Claude headless (optional)
+
+A program that starts `claude -p` itself can be measured too: start it through the launcher (`~/.watcherator/claude-wrapper.exe <path to claude.exe> <args>` on Windows, `~/.watcherator/claude-wrapper` elsewhere) with `--output-format stream-json --verbose`. The launcher passes everything through unchanged and notes the limit %. For runs with `--no-session-persistence` (which leave no transcript) it also notes the per-model token totals of the final result, numbers only.
+
 ## What is sent
 
 Each sample contains only:
@@ -64,6 +68,7 @@ The server stores a salted hash of the network a sample came from (the IPv4 addr
 
 See the [About page](https://watcherator.watcherator-server.workers.dev/about). In short:
 
+- a 1% step is dropped when visible use paused for over 15 minutes inside it, or when it holds less than half the install's usual tokens (use on claude.ai, the apps or another computer moves the limit too);
 - each install's daily median is taken first, then the median across installs;
 - a card appears once 3 installs on 2 networks report;
 - an alert appears when the last 3 days differ from the 14 days before by more than 15%, with 5 reporters on 5 networks on each side.

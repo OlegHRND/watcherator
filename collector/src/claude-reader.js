@@ -57,3 +57,31 @@ export function parseClaudeEventLine(line) {
   }
   return out;
 }
+
+// A {ts, modelUsage} line of claude-events.jsonl: the token totals of one headless run that keeps no
+// transcript (written by the launcher). One event per model; the id keeps a re-read line from counting twice.
+export function parseClaudeUsageLine(line) {
+  let o;
+  try {
+    o = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  const mu = o?.modelUsage;
+  if (!mu || typeof mu !== 'object' || !Number.isFinite(o.ts)) return [];
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const out = [];
+  for (const [model, u] of Object.entries(mu)) {
+    if (!u || typeof u !== 'object' || model.startsWith('<')) continue;
+    out.push({
+      id: `run:${o.ts}:${model}`,
+      ts: o.ts,
+      model,
+      input: n(u.inputTokens),
+      output: n(u.outputTokens),
+      cacheWrite: n(u.cacheCreationInputTokens),
+      cacheRead: n(u.cacheReadInputTokens),
+    });
+  }
+  return out;
+}

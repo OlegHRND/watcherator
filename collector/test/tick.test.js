@@ -28,7 +28,7 @@ function fakeHome(now) {
   const ev = (min, out, pct) => JSON.stringify({ timestamp: iso(t(min)), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: out * 10, cached_input_tokens: out * 5, output_tokens: out } }, rate_limits: { limit_id: 'codex', primary: { used_percent: pct, window_minutes: 300, resets_at: 8000 }, secondary: { used_percent: 0, window_minutes: 10080, resets_at: 9000 } } } });
   fs.writeFileSync(path.join(p.codexDir, 'sessions', '2026', '12', '11', 'rollout-x.jsonl'), [
     JSON.stringify({ timestamp: iso(t(0)), type: 'turn_context', payload: { model: 'gpt-6.1-sol' } }),
-    ev(1, 100, 2), ev(5, 200, 3), ev(20, 2000, 3), ev(40, 4000, 4),
+    ev(1, 100, 2), ev(5, 200, 3), ev(20, 2000, 3), ev(30, 3000, 3), ev(40, 4000, 4),
   ].join('\n') + '\n');
 
   writeJson(p.config, { installId: '11111111-2222-4333-8444-555555555555', endpoint: 'https://x.test' });
@@ -155,7 +155,7 @@ test('a tick that does not detect Codex keeps its file offsets, so tokens are no
   fs.mkdirSync(dir, { recursive: true });
   const ev = (min, out, pct) => JSON.stringify({ timestamp: iso(min), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 0, cached_input_tokens: 0, output_tokens: out } }, rate_limits: { limit_id: 'codex', primary: { used_percent: pct, window_minutes: 300, resets_at: 8000 } } } });
   const file = path.join(dir, 'rollout-a.jsonl');
-  fs.writeFileSync(file, [JSON.stringify({ timestamp: iso(0), type: 'turn_context', payload: { model: 'gpt-6.1-sol' } }), ev(1, 100, 2), ev(5, 200, 3), ev(20, 2000, 3)].join('\n') + '\n');
+  fs.writeFileSync(file, [JSON.stringify({ timestamp: iso(0), type: 'turn_context', payload: { model: 'gpt-6.1-sol' } }), ev(1, 100, 2), ev(5, 200, 3), ev(20, 2000, 3), ev(30, 3000, 3)].join('\n') + '\n');
   writeJson(p.config, { installId: '11111111-2222-4333-8444-555555555555', endpoint: 'https://x.test' });
   const posted = [];
   const fetchImpl = async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; };
@@ -272,4 +272,16 @@ test('tick keeps VS Code capture on while the launcher runs', async () => {
   assert.deepEqual(calls, [p.wrapperExe]);
   assert.equal(JSON.parse(fs.readFileSync(p.config, 'utf8')).vscodeWrapper, p.wrapperExe);
   assert.equal(JSON.parse(fs.readFileSync(p.vscodeSettings, 'utf8'))['claudeCode.claudeProcessWrapper'], p.wrapperExe);
+});
+
+test('tick drops a sample far below the install\'s own usual and logs it', async () => {
+  const now = Date.now();
+  const p = fakeHome(now);
+  // five earlier Claude 5h samples of ~10x the weight of the fixture's step
+  writeJson(p.state, { files: {}, lastEnded: {}, data: {}, history: { 'claude/max_5x:5h:claude-opus-5-5': [40000, 40000, 40000, 40000, 40000] } });
+  const posted = [];
+  await tick({ p, now, fetchImpl: async (_u, init) => { posted.push(...JSON.parse(init.body).samples); return { ok: true, status: 200 }; } });
+  assert.equal(posted.filter((s) => s.tool === 'claude').length, 0);
+  assert.ok(posted.some((s) => s.tool === 'codex'), 'other tools are not affected');
+  assert.match(fs.readFileSync(p.log, 'utf8'), /claude:5h: 1 sample\(s\) dropped/);
 });

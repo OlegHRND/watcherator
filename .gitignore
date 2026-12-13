@@ -3,3 +3,5 @@ node_modules/
 server/.dev.vars
 server/seed.sql
 *.log
+
+.early.coverage

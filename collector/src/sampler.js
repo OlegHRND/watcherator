@@ -1,4 +1,5 @@
-import { MIN_OUTPUT_TOKENS } from './constants.js';
+import { MIN_OUTPUT_TOKENS, MAX_IDLE_MS } from './constants.js';
+import { idleTooLong } from './outside.js';
 import { levelOf, sameWindow, isStaleDrop } from './store.js';
 
 // readings: one tool, one window. Returns crossings in time order.
@@ -21,7 +22,8 @@ export function findCrossings(readings) {
   return out;
 }
 
-export function buildSamples({ readings, events, minOutput = MIN_OUTPUT_TOKENS }) {
+// A step with a long pause in visible use is dropped: unseen use (claude.ai, the apps) may have moved the limit then.
+export function buildSamples({ readings, events, minOutput = MIN_OUTPUT_TOKENS, maxIdleMs = MAX_IDLE_MS }) {
   const crossings = findCrossings(readings);
   const sortedEvents = [...events].sort((a, b) => a.ts - b.ts);
   const samples = [];
@@ -31,9 +33,11 @@ export function buildSamples({ readings, events, minOutput = MIN_OUTPUT_TOKENS }
     if (!a.clean || !b.clean || b.level !== a.level + 1) continue;
     const tokens = {};
     let output = 0;
+    const times = [];
     for (const e of sortedEvents) {
       if (e.ts <= a.ts) continue;
       if (e.ts > b.ts) break;
+      times.push(e.ts);
       const t = (tokens[e.model] ??= { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 });
       t.input += e.input;
       t.output += e.output;
@@ -42,6 +46,7 @@ export function buildSamples({ readings, events, minOutput = MIN_OUTPUT_TOKENS }
       output += e.output;
     }
     if (output < minOutput) continue;
+    if (idleTooLong(times, a.ts, b.ts, maxIdleMs)) continue;
     samples.push({ pctFrom: a.level, pctTo: b.level, startedAt: a.ts, endedAt: b.ts, tokens });
   }
   return samples;

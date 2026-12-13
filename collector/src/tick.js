@@ -4,10 +4,11 @@ import { KEEP_MS, VERSION } from './constants.js';
 import { readJson, writeJson, appendJsonl, logLine } from './jsonfile.js';
 import { detectTools } from './detect.js';
 import { readNewLines, listJsonl } from './tail.js';
-import { parseClaudeLine, parseReadingLine, parseClaudeEventLine } from './claude-reader.js';
+import { parseClaudeLine, parseReadingLine, parseClaudeEventLine, parseClaudeUsageLine } from './claude-reader.js';
 import { parseCodexLine } from './codex-reader.js';
 import { mergeEvents, prune, levelOf, levelChanged, isStaleDrop } from './store.js';
 import { buildSamples } from './sampler.js';
+import { filterLow } from './outside.js';
 import { flush } from './sender.js';
 import { isSupportedPlan, modelFits } from './supported.js';
 import { checkVsCode, smokeTest } from './vscode-setup.js';
@@ -15,12 +16,15 @@ import { checkVsCode, smokeTest } from './vscode-setup.js';
 const LOCK_MAX_AGE_MS = 10 * 60 * 1000;
 export const EVENTS_ROTATE_BYTES = 5 * 1024 * 1024;
 
-// Readings the VS Code launcher captured. Each running chat writes its own events, so a lower level in
-// the same window is another chat's stale value: skipped like in the status line.
+// Readings the launcher captured. Each running chat writes its own events, so a lower level in the same
+// window is another chat's stale value: skipped like in the status line. Token totals of headless runs
+// without a transcript come from the same file.
 function ingestClaudeEvents(p, state, data, rotateBytes) {
   const entry = state.files[p.claudeEvents] ?? { offset: 0, last: {} };
+  const usage = [];
   const take = (lines) => {
     for (const line of lines) {
+      usage.push(...parseClaudeUsageLine(line));
       for (const r of parseClaudeEventLine(line)) {
         const level = levelOf(r.pct);
         const prev = entry.last[r.window];
@@ -46,6 +50,7 @@ function ingestClaudeEvents(p, state, data, rotateBytes) {
     // try again next tick
   }
   state.files[p.claudeEvents] = entry;
+  data.events = mergeEvents(data.events, usage);
 }
 
 function ingestClaude(p, state, data, now, seen, rotateBytes) {
@@ -169,7 +174,10 @@ export async function tick({ p, now = Date.now(), fetchImpl = fetch, rotateBytes
           readings: data.readings.filter((r) => r.window === window),
           events,
         }).filter((s) => s.endedAt > (state.lastEnded[key] ?? 0));
-        for (const s of fresh) queued.push(toPayload(config, tool, planKey, window, s));
+        // far fewer tokens than this install's usual: unseen use probably moved the limit too
+        const { kept, dropped } = filterLow(fresh, (state.history ??= {}), `${planKey}:${window}`);
+        if (dropped.length) logLine(p, `${key}: ${dropped.length} sample(s) dropped, far below the usual (use elsewhere?)`);
+        for (const s of kept) queued.push(toPayload(config, tool, planKey, window, s));
         if (fresh.length) state.lastEnded[key] = fresh.at(-1).endedAt;
       }
     }

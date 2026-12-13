@@ -2,7 +2,9 @@
 // Called as: claude-wrapper.exe <bundledClaudePath> <args...>
 // It runs Claude (or the user's previous wrapper, named in claude-wrapper.next) unchanged: stdin and
 // stderr are inherited, stdout bytes are forwarded as they arrive. Each rate_limit_event line of the
-// output is also appended to claude-events.jsonl next to this exe. Capture code never breaks Claude.
+// output is also appended to claude-events.jsonl next to this exe. A headless run that keeps no session
+// file (--no-session-persistence) leaves no transcript, so for it the per-model token totals of its final
+// result line ("modelUsage", numbers only, never the answer) are appended too. Capture code never breaks Claude.
 // Only the started program is put in a kill-on-close job: if this launcher dies, Claude dies with it, but
 // what Claude starts (apps, dev servers) silently leaves the job and lives on, as without the launcher.
 // Compiled at install time with the .NET Framework 4 csc.exe (C# 5: no newer syntax here).
@@ -71,6 +73,8 @@ static class ClaudeWrapper
     static bool overLong;
     static string lastKey;
     static readonly byte[] Mark = Encoding.ASCII.GetBytes("\"type\":\"rate_limit_event\"");
+    static readonly byte[] ResultMark = Encoding.ASCII.GetBytes("\"type\":\"result\"");
+    static bool countUsage; // no transcript is written: the run's token totals must come from here
 
     static int Main(string[] args)
     {
@@ -84,6 +88,7 @@ static class ClaudeWrapper
             next = ReadFirstLine(Path.Combine(dir, "claude-wrapper.next"));
             if (next.Length > 0 && IsSelf(next)) next = "";
         }
+        countUsage = Array.IndexOf(args, "--no-session-persistence") >= 0;
         string program;
         List<string> rest = new List<string>(args);
         if (next.Length > 0)
@@ -303,31 +308,77 @@ static class ClaudeWrapper
         return -1;
     }
 
+    static long NowMs()
+    {
+        return (DateTime.UtcNow.Ticks - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks) / 10000;
+    }
+
+    // append-only access (no write access): Windows puts each write at the current end of the file in one
+    // step, so launchers of parallel runs never overwrite each other's lines. Buffer size 1 = one WriteFile.
+    static void Append(byte[] record)
+    {
+        using (FileStream fs = new FileStream(eventsPath, FileMode.Append, FileSystemRights.AppendData, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.None))
+        {
+            fs.Write(record, 0, record.Length);
+        }
+    }
+
+    // The JSON object that starts at text[start] ('{'), up to its matching '}'; null if it does not end.
+    static string ObjectAt(string text, int start)
+    {
+        int depth = 0;
+        bool inString = false;
+        for (int i = start; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (inString)
+            {
+                if (c == '\\') i++;
+                else if (c == '"') inString = false;
+                continue;
+            }
+            if (c == '"') inString = true;
+            else if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return text.Substring(start, i - start + 1);
+        }
+        return null;
+    }
+
+    // The result line of a run: only its "modelUsage" object (model names and numbers) is kept.
+    static void CheckUsage(byte[] buf, int len)
+    {
+        if (IndexOf(buf, len, ResultMark, 0) < 0) return;
+        string text = Encoding.UTF8.GetString(buf, 0, len);
+        const string key = "\"modelUsage\":";
+        int at = text.LastIndexOf(key, StringComparison.Ordinal);
+        if (at < 0) return;
+        int brace = at + key.Length;
+        while (brace < text.Length && text[brace] == ' ') brace++;
+        if (brace >= text.Length || text[brace] != '{') return;
+        string usage = ObjectAt(text, brace);
+        if (usage == null) return;
+        Append(Encoding.UTF8.GetBytes("{\"ts\":" + NowMs() + ",\"modelUsage\":" + usage + "}\n"));
+    }
+
     static void Check(byte[] buf, int len)
     {
         try
         {
             if (len > 0 && buf[len - 1] == 13) len--;
+            if (countUsage) CheckUsage(buf, len);
             if (IndexOf(buf, len, Mark, 0) < 0) return;
             string text = Encoding.UTF8.GetString(buf, 0, len);
             int a = text.IndexOf("\"unifiedWindows\"", StringComparison.Ordinal);
             int b = a < 0 ? -1 : text.IndexOf("\"uuid\"", a, StringComparison.Ordinal);
             string key = b < 0 ? text : text.Substring(a, b - a);
             if (key == lastKey) return;
-            long ms = (DateTime.UtcNow.Ticks - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks) / 10000;
-            byte[] head = Encoding.ASCII.GetBytes("{\"ts\":" + ms + ",\"event\":");
+            byte[] head = Encoding.ASCII.GetBytes("{\"ts\":" + NowMs() + ",\"event\":");
             byte[] record = new byte[head.Length + len + 2];
             Buffer.BlockCopy(head, 0, record, 0, head.Length);
             Buffer.BlockCopy(buf, 0, record, head.Length, len);
             record[record.Length - 2] = (byte)'}';
             record[record.Length - 1] = (byte)'\n';
-            // append-only access (no write access): Windows puts each write at the current end of the file in
-            // one step, so launchers of parallel chats never overwrite each other's lines. Buffer size 1 = one
-            // WriteFile per record.
-            using (FileStream fs = new FileStream(eventsPath, FileMode.Append, FileSystemRights.AppendData, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.None))
-            {
-                fs.Write(record, 0, record.Length);
-            }
+            Append(record);
             lastKey = key;
         }
         catch

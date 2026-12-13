@@ -1,6 +1,8 @@
 // The program VS Code's Claude extension starts instead of Claude (setting claudeCode.claudeProcessWrapper),
 // on macOS and Linux; Windows uses win/claude-wrapper.cs. It runs Claude unchanged and copies each
-// rate_limit_event line of its output to claude-events.jsonl. Capture code must never break Claude.
+// rate_limit_event line of its output to claude-events.jsonl. A headless run that keeps no session file
+// (--no-session-persistence) leaves no transcript, so for it the per-model token totals of its final result
+// line ("modelUsage", numbers only, never the answer) are appended too. Capture code must never break Claude.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 const MAX_LINE = 1024 * 1024;
 const MARK = '"type":"rate_limit_event"';
+const RESULT_MARK = '"type":"result"';
+export const NO_TRANSCRIPT_FLAG = '--no-session-persistence';
 const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
 
 const realOrResolved = (file) => {
@@ -44,8 +48,9 @@ export function eventKey(line) {
 }
 
 // Returns push(chunk): collects lines (up to maxLine bytes; longer ones are dropped) and appends each new
-// rate_limit_event to file as {"ts":..,"event":<line>}.
-export function createCapture(file, { now = Date.now, maxLine = MAX_LINE } = {}) {
+// rate_limit_event to file as {"ts":..,"event":<line>}. With usage, a result line's modelUsage is appended
+// as {"ts":..,"modelUsage":{..}}.
+export function createCapture(file, { now = Date.now, maxLine = MAX_LINE, usage = false } = {}) {
   let parts = [];
   let len = 0;
   let over = false;
@@ -53,6 +58,11 @@ export function createCapture(file, { now = Date.now, maxLine = MAX_LINE } = {})
   const check = (buf) => {
     try {
       const line = buf.toString('utf8').replace(/\r$/, '');
+      if (usage && line.includes(RESULT_MARK)) {
+        const mu = JSON.parse(line)?.modelUsage;
+        if (mu && typeof mu === 'object') fs.appendFileSync(file, `{"ts":${now()},"modelUsage":${JSON.stringify(mu)}}\n`);
+        return;
+      }
       if (!line.includes(MARK)) return;
       const key = eventKey(line);
       if (key === lastKey) return;
@@ -117,7 +127,7 @@ export function run({ argv, dir, stdout = process.stdout, stderr = process.stder
       stderr.write(`claude-wrapper: could not start ${cmd}: ${e.message}\n`);
       done({ code: 1, signal: null });
     });
-    const capture = createCapture(path.join(dir, 'claude-events.jsonl'));
+    const capture = createCapture(path.join(dir, 'claude-events.jsonl'), { usage: argv.includes(NO_TRANSCRIPT_FLAG) });
     child.stdout.on('data', (chunk) => {
       // forward first, then look at it
       if (!stdout.write(chunk)) {
