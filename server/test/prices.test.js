@@ -32,10 +32,10 @@ test('cards show the dollar value of 1% and of the full limit; the calculator li
   const summary = buildSummary([row('claude-opus-5-5', '7d'), row('claude-mystery-9', '5h')], [], Date.parse('2026-12-11T00:00:00Z'));
   const html = renderPage(summary);
   // 10k output * $20/M = $0.20, 1M cache read * $0.20/M = $0.20 -> $0.40 per 1%, $40 for 100%
-  assert.match(html, /≈ \$0\.40 at API prices · the full weekly limit ≈ \$40\.00/);
-  assert.match(html, /No public API price for this model/);
+  assert.match(html, /<th>Weekly<\/th><td>10\.0k<\/td><td class="usd">\$0\.40<\/td><td class="usd">\$40\.00<\/td>/);
+  assert.match(html, /<th>5-hour<\/th><td>10\.0k<\/td><td class="na">–<\/td><td class="na">–<\/td>/, 'no public price: a dash');
   const calc = calculator(summary);
-  assert.match(calc, /<option value="0\.400000" data-win="7d">Claude Max 5x · weekly limit · claude-opus-5-5<\/option>/);
+  assert.match(calc, /<option value="0\.400000" data-win="7d">Claude Max 5x · Opus 5\.5 · Weekly<\/option>/);
   assert.doesNotMatch(calc, /claude-mystery-9/);
   assert.equal(calculator(buildSummary([row('claude-mystery-9', '5h')], [], Date.parse('2026-12-11T00:00:00Z'))), '');
 });

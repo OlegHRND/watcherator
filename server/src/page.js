@@ -37,7 +37,7 @@ export function alertText(a) {
 
 function sparkline(history, w = 260, h = 50) {
   const pts = history.filter((x) => x.weighted != null);
-  if (pts.length < 2) return '<p class="muted">Trend appears after two days of data.</p>';
+  if (pts.length < 2) return '';
   const vals = pts.map((x) => x.weighted);
   const max = Math.max(...vals);
   const min = Math.min(...vals);
@@ -49,22 +49,48 @@ function sparkline(history, w = 260, h = 50) {
 }
 
 const STYLE = `
-body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#0f1115;color:#e8e8e8}
-main{max-width:1100px;margin:0 auto;padding:24px}
+*{box-sizing:border-box}
+body{font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;margin:0;background:#0f1115;color:#e8e8e8}
+main{max-width:1100px;margin:0 auto;padding:28px 20px}
 a{color:#8ab4ff}
-h1{margin:0 0 4px}
-.muted{color:#9aa0a6;font-size:14px}.early{color:#f0b429}
+h1{margin:0;font-size:30px}
+.muted{color:#9aa0a6;font-size:14px}
+.tag{margin:2px 0 10px;color:#c4c7cc}
+.links{font-size:14px;color:#9aa0a6}
+.links code{background:#181b22;border:1px solid #2a2f3a;border-radius:6px;padding:2px 6px;color:#e8e8e8}
 .banner{background:#c62828;color:#fff;padding:16px 24px;font-size:20px;font-weight:700}
 .banner p{margin:4px 0}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px;margin-top:24px}
-.card{background:#181b22;border:1px solid #2a2f3a;border-radius:10px;padding:16px}
-.card h2{font-size:18px;margin:0 0 8px}
-.model{border-top:1px solid #2a2f3a;padding-top:10px;margin-top:10px}
-.big{font-size:26px;font-weight:700}
-.cost{font-size:18px;font-weight:600;color:#7ee0a1}
-.calc label{display:inline-block;margin:6px 16px 6px 0}
-.calc select,.calc input{background:#0f1115;color:#e8e8e8;border:1px solid #2a2f3a;border-radius:6px;padding:4px 6px;font:inherit}
-.calc input{width:90px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px;margin-top:16px}
+@media (max-width:480px){.grid{grid-template-columns:1fr}}
+.card{background:#181b22;border:1px solid #2a2f3a;border-radius:12px;padding:18px 20px}
+.head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.card h2{font-size:20px;margin:0}
+.card h2 span{color:#9aa0a6;font-weight:500}
+.pill{font-size:12px;font-weight:600;color:#f0b429;border:1px solid #6b5212;border-radius:999px;padding:2px 9px;white-space:nowrap;cursor:help}
+.model{margin-top:14px}
+.mname{font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#9aa0a6;margin-bottom:4px}
+table.t{width:100%;border-collapse:collapse}
+.t th,.t td{padding:8px 6px;text-align:right;white-space:nowrap}
+.t thead th{font-size:12px;font-weight:500;color:#9aa0a6;border-bottom:1px solid #2a2f3a}
+.t tbody th{text-align:left;font-weight:500;color:#c4c7cc}
+.t tbody tr+tr th,.t tbody tr+tr td{border-top:1px solid #222631}
+.t td{font-size:20px;font-weight:700}
+.t td.usd{color:#7ee0a1}
+.t td.na{color:#5f6570;font-weight:500;font-size:16px}
+.t th:first-child,.t td:first-child{padding-left:0}
+.t th:last-child,.t td:last-child{padding-right:0}
+details{margin-top:6px}
+summary{cursor:pointer;font-size:13px;color:#9aa0a6}
+.det{font-size:13px;color:#9aa0a6;margin:6px 0 0}
+.det b{color:#c4c7cc;font-weight:600}
+.foot{margin-top:12px;font-size:13px;color:#7d838c}
+.legend{font-size:13px;color:#9aa0a6;margin-top:22px}
+.calc{margin-top:18px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
+.calc h2{font-size:16px;margin:0;color:#c4c7cc}
+.calc select,.calc input{background:#0f1115;color:#e8e8e8;border:1px solid #2a2f3a;border-radius:8px;padding:6px 8px;font:inherit;font-size:14px}
+.calc input{width:80px}
+.calc .res{font-size:22px;font-weight:700;color:#7ee0a1}
+.calc .note{flex-basis:100%;font-size:13px;color:#9aa0a6}
 `;
 
 function layout(title, body) {
@@ -72,20 +98,71 @@ function layout(title, body) {
 <title>${esc(title)}</title><link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Limit changes"><style>${STYLE}</style></head><body>${body}</body></html>`;
 }
 
-function costLines(m, win) {
-  const c = costOf(m.model, m.latest);
-  if (!c) return '<div class="muted">No public API price for this model.</div>';
-  return `<div class="cost">≈ ${esc(money(c.total))} at API prices · the full ${esc(WINDOW_NAMES[win] ?? win)} ≈ ${esc(money(c.total * 100))}</div>
-<div class="muted">output ${esc(money(c.output))} · cache read ${esc(money(c.cache_read))} · cache write ${esc(money(c.cache_write))} · input ${esc(money(c.input))}</div>`;
+// claude-opus-5-5 -> Opus 5.5, gpt-6.2-sol -> GPT-6.2 Sol, gpt-5.3-codex -> GPT-5.3 Codex
+export function modelName(model) {
+  const s = String(model);
+  const c = s.match(/^claude-([a-z]+)-(\d+)(?:-(\d))?(?:-\d{8})?$/);
+  if (c) return `${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}${c[3] ? '.' + c[3] : ''}`;
+  const g = s.match(/^gpt-([\d.]+)(?:-([a-z]+))?$/);
+  if (g) return `GPT-${g[1]}${g[2] ? ' ' + g[2][0].toUpperCase() + g[2].slice(1) : ''}`;
+  return s;
 }
 
-function modelBlock(m, win) {
-  const l = m.latest;
-  return `<div class="model"><div class="muted">${esc(m.model)}</div>
-<div class="big">1% ≈ ${fmt(l.output)} output tokens</div>
-<div class="muted">+ ${fmt(l.input)} input · ${fmt(l.cache_write)} cache write · ${fmt(l.cache_read)} cache read</div>
-${costLines(m, win)}
-<div class="muted">${esc(l.installs)} ${l.installs === 1 ? 'reporter' : 'reporters'} on ${esc(l.day)}${l.installs < EARLY_BELOW ? ' · <span class="early">early data: few reporters, not verified yet</span>' : ''}</div>${sparkline(m.history)}</div>`;
+const WINDOW_ORDER = ['5h', '7d'];
+const SHORT_WINDOW = { '5h': '5-hour', '7d': 'Weekly' };
+
+// summary.cards is one entry per (tool, plan, window); the page shows one card per (tool, plan) with a
+// row per window for each model.
+export function groupCards(cards) {
+  const plans = new Map();
+  for (const c of cards) {
+    const key = `${c.tool}|${c.plan_key}`;
+    if (!plans.has(key)) plans.set(key, { tool: c.tool, plan_key: c.plan_key, models: new Map() });
+    const plan = plans.get(key);
+    for (const m of c.models) {
+      if (!plan.models.has(m.model)) plan.models.set(m.model, {});
+      plan.models.get(m.model)[c.win] = m;
+    }
+  }
+  return [...plans.values()];
+}
+
+const rank = (w) => (WINDOW_ORDER.includes(w) ? WINDOW_ORDER.indexOf(w) : 99);
+
+function windowRow(win, m) {
+  const cost = costOf(m.model, m.latest);
+  const usd = (v) => (cost ? `<td class="usd">${esc(money(v))}</td>` : '<td class="na">–</td>');
+  return `<tr><th>${esc(SHORT_WINDOW[win] ?? WINDOW_NAMES[win] ?? win)}</th><td>${esc(fmt(m.latest.output))}</td>${usd(cost?.total)}${usd(cost ? cost.total * 100 : null)}</tr>`;
+}
+
+function details(byWin) {
+  const lines = Object.entries(byWin)
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([win, m]) => {
+      const l = m.latest;
+      const cost = costOf(m.model, l);
+      const usd = (k) => (cost ? ` (${esc(money(cost[k]))})` : '');
+      return `<p class="det"><b>${esc(SHORT_WINDOW[win] ?? win)}, per 1%:</b> ${esc(fmt(l.output))} output${usd('output')} · ${esc(fmt(l.cache_read))} cache read${usd('cache_read')} · ${esc(fmt(l.cache_write))} cache write${usd('cache_write')} · ${esc(fmt(l.input))} input${usd('input')}</p>${sparkline(m.history)}`;
+    });
+  return `<details><summary>Details</summary>${lines.join('')}</details>`;
+}
+
+function modelBlock(model, byWin) {
+  const rows = Object.entries(byWin).sort(([a], [b]) => rank(a) - rank(b)).map(([win, m]) => windowRow(win, m)).join('');
+  return `<div class="model"><div class="mname">${esc(modelName(model))}</div>
+<table class="t"><thead><tr><th></th><th>Tokens per 1%</th><th>$ per 1%</th><th>$ full limit</th></tr></thead><tbody>${rows}</tbody></table>${details(byWin)}</div>`;
+}
+
+function planCard(plan) {
+  const all = [...plan.models.values()].flatMap((byWin) => Object.values(byWin));
+  const reporters = Math.min(...all.map((m) => m.latest.installs));
+  const day = all.map((m) => m.latest.day).sort().at(-1);
+  const early = reporters < EARLY_BELOW
+    ? '<span class="pill" title="Fewer than 3 people reported this. One person\'s numbers can be off (a heavy day, use the collector could not see).">Early data</span>'
+    : '';
+  const models = [...plan.models.entries()].map(([model, byWin]) => modelBlock(model, byWin)).join('');
+  return `<section class="card"><div class="head"><h2>${esc(TOOL_NAMES[plan.tool] ?? plan.tool)} <span>${esc(planName(plan.plan_key))}</span></h2>${early}</div>
+${models}<div class="foot">${esc(reporters)} ${reporters === 1 ? 'reporter' : 'reporters'} · ${esc(day)}</div></section>`;
 }
 
 export function renderPage(summary) {
@@ -93,16 +170,15 @@ export function renderPage(summary) {
     ? `<div class="banner">${summary.alerts.map((a) => `<p>⚠ ${esc(alertText(a))}</p>`).join('')}</div>`
     : '';
   const cards = summary.cards.length
-    ? summary.cards
-        .map((c) => `<section class="card"><h2>${esc(TOOL_NAMES[c.tool] ?? c.tool)} · ${esc(planName(c.plan_key))} · ${esc(WINDOW_NAMES[c.win] ?? c.win)}</h2>${c.models.map((m) => modelBlock(m, c.win)).join('')}</section>`)
-        .join('')
+    ? `<div class="grid">${groupCards(summary.cards).map(planCard).join('')}</div>
+<p class="legend">Tokens = output tokens one percent of the limit buys. $ = what the same tokens would cost on the API (<a href="/about#prices">prices</a>).</p>`
     : '<p>No data yet. Numbers appear once people install the collector and use their tools.</p>';
   return layout(
     'Watcherator: how big are AI subscription limits?',
     `${banner}<main><h1>Watcherator</h1>
-<p class="muted">How many tokens 1% of each AI subscription limit buys, measured by the community. Updated hourly · ${esc(summary.generated_at)}</p>
-<p>Join in: <code>npx github:OlegHRND/watcherator install</code> · <a href="/about">How it's measured</a> · <a href="/about#install">What install changes</a>${sourceLink()} · <a href="/api/summary.json">JSON</a> · <a href="/feed.xml">RSS</a></p>
-${calculator(summary)}<div class="grid">${cards}</div></main>`,
+<p class="tag">How much AI work 1% of a subscription limit buys, measured by the community.</p>
+<p class="links">Join in: <code>npx github:OlegHRND/watcherator install</code> · <a href="/about">How it works</a>${sourceLink()} · <a href="/api/summary.json">JSON</a> · <a href="/feed.xml">RSS</a></p>
+${cards}${calculator(summary)}</main>`,
   );
 }
 
@@ -113,17 +189,16 @@ export function calculator(summary) {
     for (const m of c.models) {
       const cost = costOf(m.model, m.latest);
       if (!cost) continue;
-      const label = `${TOOL_NAMES[c.tool] ?? c.tool} ${planName(c.plan_key)} · ${WINDOW_NAMES[c.win] ?? c.win} · ${m.model}`;
+      const label = `${TOOL_NAMES[c.tool] ?? c.tool} ${planName(c.plan_key)} · ${modelName(m.model)} · ${SHORT_WINDOW[c.win] ?? c.win}`;
       options.push(`<option value="${cost.total.toFixed(6)}" data-win="${esc(c.win)}">${esc(label)}</option>`);
     }
   }
   if (!options.length) return '';
-  return `<section class="card calc" style="margin-top:24px"><h2>Cost calculator</h2>
-<p class="muted">What the tokens of a subscription would cost at public pay-as-you-go API prices (as of ${esc(PRICES_AS_OF)}, see <a href="/about#prices">prices</a>).</p>
-<label>Limit <select id="calc-limit">${options.join('')}</select></label>
-<label>Used <input id="calc-pct" type="number" min="0" max="100000" step="any" value="100">%</label>
-<label>Your plan $<input id="calc-plan" type="number" min="0" step="any" placeholder="optional"> / month</label>
-<div class="big" id="calc-out"></div><div class="muted" id="calc-note"></div>
+  return `<section class="card calc"><h2>Cost calculator</h2>
+<select id="calc-limit" aria-label="Limit">${options.join('')}</select>
+<label><input id="calc-pct" type="number" min="0" max="100000" step="any" value="100" aria-label="Percent used"> % used</label>
+<label>plan $<input id="calc-plan" type="number" min="0" step="any" placeholder="opt." aria-label="Plan price per month">/mo</label>
+<span class="res" id="calc-out"></span><span class="note" id="calc-note"></span>
 <script>
 (function () {
   var sel = document.getElementById('calc-limit'), pct = document.getElementById('calc-pct'), plan = document.getElementById('calc-plan');
@@ -131,12 +206,12 @@ export function calculator(summary) {
   function money(n) { return n >= 100 ? '$' + Math.round(n).toLocaleString('en-US') : '$' + n.toFixed(2); }
   function update() {
     var per1 = parseFloat(sel.value) || 0, p = parseFloat(pct.value) || 0, price = parseFloat(plan.value);
-    out.textContent = '≈ ' + money(per1 * p) + ' at API prices';
+    out.textContent = '= ' + money(per1 * p) + ' at API prices';
     var weekly = sel.options[sel.selectedIndex].getAttribute('data-win') === '7d';
-    if (!weekly) { note.textContent = 'Pick a weekly limit to compare a full month with a plan price.'; return; }
+    if (!weekly) { note.textContent = ''; return; }
     var month = per1 * 100 * ${WEEKS_PER_MONTH.toFixed(4)};
-    note.textContent = 'Using the full weekly limit every week ≈ ' + money(month) + ' of API usage per month' +
-      (price > 0 ? ' · about ' + (month / price).toFixed(1) + '× the plan price' : '') + '.';
+    note.textContent = 'Full weekly limit every week ≈ ' + money(month) + '/month' +
+      (price > 0 ? ' · ' + (month / price).toFixed(1) + '× the plan price' : '') + '.';
   }
   [sel, pct, plan].forEach(function (el) { el.addEventListener('input', update); });
   update();

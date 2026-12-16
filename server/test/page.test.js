@@ -58,7 +58,7 @@ test('buildSummary drops models older than 7 days and cards left empty', () => {
 test('unknown window or tool falls back to the raw name', () => {
   assert.match(alertText({ ...alert, win: '1d' }), /: 1d appears/);
   assert.match(alertText({ ...alert, tool: 'gemini' }), /^gemini /);
-  assert.match(renderPage(buildSummary([d('2026-12-10', 90, { win: '1d', tool: 'gemini' })], [], NOW)), /gemini · Max 5x · 1d/);
+  assert.match(renderPage(buildSummary([d('2026-12-10', 90, { win: '1d', tool: 'gemini' })], [], NOW)), /<h2>gemini <span>Max 5x<\/span><\/h2>[\s\S]*<th>1d<\/th>/);
 });
 
 test('about page explains the collector version and the salted network hash', () => {
@@ -71,8 +71,20 @@ test('about page explains the collector version and the salted network hash', ()
 
 test('a card with fewer than 3 reporters is shown, labelled early data', () => {
   const few = renderPage(buildSummary([d('2026-12-10', 90, { installs: 1 })], [], NOW));
-  assert.match(few, /1 reporter on 2026-12-10 · <span class="early">early data/);
+  assert.match(few, /class="pill"[^>]*>Early data</);
+  assert.match(few, /1 reporter · 2026-12-10/);
   const many = renderPage(buildSummary([d('2026-12-10', 90)], [], NOW));
-  assert.match(many, /7 reporters on 2026-12-10/);
-  assert.doesNotMatch(many, /early data/);
+  assert.match(many, /7 reporters · 2026-12-10/);
+  assert.doesNotMatch(many, /Early data/);
+});
+
+test('one card per plan: both windows of a model in one table, models named for people', async () => {
+  const { modelName } = await import('../src/page.js');
+  assert.equal(modelName('claude-opus-5-5'), 'Opus 5.5');
+  assert.equal(modelName('claude-haiku-4-5-20251001'), 'Haiku 4.5');
+  assert.equal(modelName('gpt-6.2-sol'), 'GPT-6.2 Sol');
+  assert.equal(modelName('gpt-5.5'), 'GPT-5.5');
+  const html = renderPage(buildSummary([d('2026-12-10', 90, { win: '7d' }), d('2026-12-10', 80)], [], NOW));
+  assert.equal(html.match(/<section class="card">/g).length, 1);
+  assert.match(html, /<th>5-hour<\/th>[\s\S]*<th>Weekly<\/th>/);
 });
